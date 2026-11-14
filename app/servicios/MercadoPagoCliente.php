@@ -1,13 +1,13 @@
 <?php
 require_once __DIR__ . '/MercadoPagoErrorApi.php';
-/** API REST de Checkout Pro y OAuth. Las pruebas sustituyen el transporte. */
+/** API REST de Checkout Pro con Orders y OAuth. Las pruebas sustituyen el transporte. */
 class MercadoPagoCliente
 {
     public function __construct(private ?Closure $transporte = null) {}
 
     public function solicitar(string $metodo, string $ruta, ?array $datos = null, ?string $token = null, ?string $idempotencia = null): array
     {
-        if (!preg_match('~^/(oauth/token|users/me|checkout/preferences|v1/payments/(?:[0-9]+|search\?external_reference=[a-f0-9-]{36}&limit=100))$~D', $ruta)) {
+        if (!preg_match('~^/(oauth/token|users/me|v1/orders(?:/ORD[A-Z0-9]{1,60})?)$~D', $ruta)) {
             throw new InvalidArgumentException('Recurso de Mercado Pago no permitido.');
         }
         if ($this->transporte !== null) {

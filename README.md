@@ -20,7 +20,7 @@ Si recién te sumás al equipo, empezá por abrir la aplicación en tu máquina 
 
 ## Integración de Mercado Pago
 
-La vinculación OAuth, los pagos con Checkout Pro Preferences y el historial están preparados para configurar y probar. Requieren la migración `database/migrations/20261031_mercadopago.sql`, configuración privada y una URL HTTPS para OAuth y webhooks. Seguí [la guía de Mercado Pago](MERCADOPAGO.md). No hay credenciales incluidas ni se habilitan cobros al descargar el proyecto.
+La vinculación OAuth, los pagos con Checkout Pro mediante Orders y el historial están preparados para configurar y probar. Requieren las migraciones base de Mercado Pago y `database/migrations/20261114_mercadopago_simplificar_orders.sql`, configuración privada y una URL HTTPS para OAuth y webhooks. La prueba externa de pago sigue pendiente. Seguí [la guía de Mercado Pago](MERCADOPAGO.md). No hay credenciales incluidas ni se habilitan cobros al descargar el proyecto.
 
 ## Estado del proyecto
 
@@ -38,6 +38,10 @@ Estamos en desarrollo. El objetivo es tener registro e inicio de sesión, perfil
 | Integración | Registro, ingreso, cierre de sesión y contacto están conectados. Las demás funcionalidades todavía no tienen un recorrido completo desde la web. |
 
 **El registro ya crea una cuenta en la base de datos.** El usuario nuevo queda sin verificar y sin permisos de administrador. Registrarse no inicia sesión automáticamente: después podés entrar desde **Ingresar**. Los enlaces que apuntan a `#` representan funcionalidades pendientes.
+
+## Avisos y aceptación de reglas
+
+Los formularios muestran avisos de privacidad antes de ingresar documento o teléfono y antes de vincular Mercado Pago. Crear campaña solicita una confirmación final y funciona también sin JavaScript. Para una base existente, importar `database/migrations/20261114_privacidad_aceptaciones.sql`: agrega el registro de aceptaciones sin modificar tablas anteriores. Las bases nuevas ya lo incluyen en `schema.sql`. La información de privacidad y las reglas de publicación son accesibles desde el pie; el texto definitivo requiere completar los datos del responsable.
 
 ## Preparar el entorno
 
@@ -94,7 +98,7 @@ El script está pensado para una base vacía. Si ya tenés datos, no vuelvas a i
 
 Si ya habías importado las tres campañas originales, podés agregar solo las cuatro nuevas importando [`database/migrations/20261101_demo_campanas_extra.sql`](database/migrations/20261101_demo_campanas_extra.sql) desde phpMyAdmin. La migración se puede repetir sin duplicar esas campañas. Las nuevas campañas son **Alimento para el refugio**, **Insumos para la salita**, **Equipamiento para el club** y **Fondo para emergencias**.
 
-Si importaste una versión anterior de los datos de demostración y el buscador muestra «Las campañas monetarias deben tener un CBU», importá una vez [`database/migrations/20261101_demo_cbu.sql`](database/migrations/20261101_demo_cbu.sql) en la base existente. Corrige únicamente la campaña monetaria de ejemplo de Ana; no hace falta volver a importar el esquema.
+El CBU/CVU es opcional en las campañas de dinero: Mercado Pago no lo necesita para cobrar mediante la cuenta vinculada. Si se proporciona, se valida que tenga 22 dígitos y se conservan los ceros iniciales. Dejarlo vacío guarda `NULL`; este cambio no requiere modificar las tablas.
 
 ## Abrir la aplicación
 

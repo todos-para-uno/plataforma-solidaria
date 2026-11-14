@@ -24,6 +24,8 @@
             <ul>
                 <li><a href="<?= escapar($rutas['preguntas']) ?>">Preguntas frecuentes</a></li>
                 <li><a href="<?= escapar($rutas['contacto']) ?>">Contacto</a></li>
+                <li><a href="<?= escapar($rutas['privacidad']) ?>">Privacidad</a></li>
+                <li><a href="<?= escapar($rutas['terminos']) ?>">Reglas de publicación</a></li>
             </ul>
         </nav>
     </div>

@@ -22,7 +22,7 @@ $dibujarInsumo = static function ($indice, array $fila) use ($categoriasInsumos)
 <a class="boton boton-secundario boton-chico" href="<?= escapar($rutas['mercadopago']) ?>" target="_blank" rel="noopener">Conectar Mercado Pago (otra pestaña)</a>
 <p class="campo-ayuda">La conexión se abre aparte para conservar lo que completes en este formulario.</p>
 </aside>
-<form class="crear-formulario" action="<?= escapar($rutas['crear_campana']) ?>" method="post" enctype="multipart/form-data">
+<form data-confirmar-publicacion class="crear-formulario" action="<?= escapar($rutas['crear_campana']) ?>" method="post" enctype="multipart/form-data">
 <input type="hidden" name="csrf_token" value="<?= escapar($csrfToken) ?>"><input type="hidden" name="clave" value="<?= escapar($clave) ?>">
 <section class="tarjeta crear-tarjeta"><h2>Información básica</h2>
 <div class="campo"><label for="crear-nombre">Nombre de la campaña</label><input id="crear-nombre" name="nombre" maxlength="100" value="<?= escapar($valor('nombre')) ?>" required></div>
@@ -77,7 +77,7 @@ $dibujarInsumo = static function ($indice, array $fila) use ($categoriasInsumos)
 </fieldset>
 <fieldset id="bloque-dinero" class="tarjeta crear-tarjeta" aria-labelledby="titulo-dinero" <?= $tipoAyuda !== 'dinero' ? 'hidden disabled' : '' ?>><h2 id="titulo-dinero">Objetivo de dinero</h2>
 <div class="campo"><label for="crear-objetivo">Monto total en pesos</label><input type="number" id="crear-objetivo" name="objetivo" min="0.01" max="9999999999.99" step="0.01" value="<?= escapar($valor('objetivo')) ?>" required></div>
-<div class="campo"><label for="crear-cbu">CBU o CVU</label><input id="crear-cbu" name="cbu" inputmode="numeric" pattern="[0-9]{22}" maxlength="22" value="<?= escapar($valor('cbu')) ?>" required></div>
+<div class="campo"><label for="crear-cbu">CBU o CVU (opcional)</label><input id="crear-cbu" name="cbu" inputmode="numeric" pattern="[0-9]{22}" maxlength="22" value="<?= escapar($valor('cbu')) ?>" aria-describedby="crear-cbu-ayuda"><p class="campo-ayuda" id="crear-cbu-ayuda">No lo necesitás para recibir aportes por Mercado Pago. Podés dejarlo vacío. Este número no se publica en el detalle de la campaña ni se usa para cobrar por Mercado Pago.</p></div>
 </fieldset>
 <fieldset id="bloque-ubicacion" class="tarjeta crear-tarjeta" aria-labelledby="titulo-ubicacion" <?= $tipoAyuda !== 'insumos' ? 'hidden disabled' : '' ?>><h2 id="titulo-ubicacion">Punto único de entrega</h2><p>Todos los insumos pedidos se reciben en este lugar. La ubicación será pública.</p>
 <div class="campo"><label for="provincia">Provincia</label><select id="provincia" name="provincia" required><option value="">Elegí una provincia</option><?php foreach ($catalogo as $prov => $localidades): ?><option value="<?= escapar($prov) ?>" <?= $valor('provincia') === $prov ? 'selected' : '' ?>><?= escapar($prov) ?></option><?php endforeach; ?></select></div>
@@ -88,7 +88,7 @@ $dibujarInsumo = static function ($indice, array $fila) use ($categoriasInsumos)
 <input type="hidden" id="latitud" name="lat" value="<?= escapar($valor('lat')) ?>">
 <input type="hidden" id="longitud" name="lng" value="<?= escapar($valor('lng')) ?>">
 </fieldset>
-<button class="boton boton-ancho" type="submit">Publicar campaña</button>
+<?php require __DIR__ . '/parciales/confirmar_publicacion.php'; ?>
 </form>
 <datalist id="insumos-sugeridos"><?php foreach ($sugerencias as $sugerencia): ?><option value="<?= escapar($sugerencia) ?>"><?php endforeach; ?></datalist>
 <template id="plantilla-insumo"><?php $dibujarInsumo('__INDICE__',[]); ?></template>

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../servicios/MercadoPagoServicio.php';
+require_once __DIR__ . '/../servicios/ReglasPrivacidad.php';
 require_once __DIR__ . '/../modelos/Usuarios.php';
 require_once __DIR__ . '/../seguridad/Csrf.php';
 final class MercadoPagoController
@@ -37,7 +38,8 @@ final class MercadoPagoController
                     header('Location: ' . $url, true, 303);
                     return;
                 }
-                $url = $this->servicio->iniciarOAuth($usuario->getId(), is_string($_POST['volver'] ?? null) ? $_POST['volver'] : 'mercadopago');
+                ReglasPrivacidad::exigir($_POST, 'acepta_mercadopago');
+                $url = $this->repositorio->confirmarVinculacion($usuario->getId(), fn () => $this->servicio->iniciarOAuth($usuario->getId(), is_string($_POST['volver'] ?? null) ? $_POST['volver'] : 'mercadopago'));
                 if ($this->config['diagnostico_oauth'] ?? false) {
                     // Analizar el enlace real generado; nunca volcar la URL ni la sesión completas.
                     $_SESSION['mp_oauth']['url_diagnostico'] = $url;
@@ -96,6 +98,7 @@ final class MercadoPagoController
                 } catch (Throwable $e) {
                     $errorConsulta = 'Todavía no pudimos actualizar el estado. Usá Consultar estado para reintentar.';
                 }
+                $telefonoCreador = $this->repositorio->telefonoCreador($pago);
                 require __DIR__ . '/../vistas/pago_resultado.php';
                 return;
             }
@@ -181,7 +184,7 @@ final class MercadoPagoController
             $this->servicio->verificarConfiguracion();
             // PHP normaliza data.id a data_id en la query. Ese es el ID cubierto por la firma.
             $id = $_GET['data_id'] ?? null;
-            if (!is_string($id) || !preg_match('/^[0-9]{1,32}$/D', $id)
+            if (!is_string($id) || !preg_match('/^ORD[A-Z0-9]{1,60}$/D', $id)
                 || !MercadoPagoSeguridad::firmaValida($id, $_SERVER['HTTP_X_SIGNATURE'] ?? null,
                     $_SERVER['HTTP_X_REQUEST_ID'] ?? null, $this->config['webhook_secret'])) {
                 http_response_code(401); echo '{"recibido":false}'; return;
@@ -191,10 +194,14 @@ final class MercadoPagoController
                 http_response_code(400); echo '{"recibido":false}'; return;
             }
             $evento = json_decode($cuerpo, true);
-            if (!is_array($evento) || ($evento['type'] ?? null) !== 'payment'
+            if (!is_array($evento) || ($evento['type'] ?? null) !== 'order'
                 || !is_array($evento['data'] ?? null) || !is_scalar($evento['data']['id'] ?? null)
                 || (string) $evento['data']['id'] !== $id || !is_scalar($evento['user_id'] ?? null)
                 || !preg_match('/^[0-9]{1,32}$/D', (string) $evento['user_id'])) {
+                http_response_code(400); echo '{"recibido":false}'; return;
+            }
+            if ((isset($evento['application_id']) && (string) $evento['application_id'] !== $this->config['client_id'])
+                || (isset($evento['live_mode']) && $evento['live_mode'] !== $this->config['produccion'])) {
                 http_response_code(400); echo '{"recibido":false}'; return;
             }
             // Guardar antes de responder; no hacer llamadas a Mercado Pago en esta petición.

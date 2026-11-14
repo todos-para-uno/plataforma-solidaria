@@ -48,6 +48,7 @@ function perfilControllerTest(PDO $pdo): void
         $_POST = ['csrf_token' => Csrf::generar(), 'tipo_documento' => 'DNI', 'documento' => '<script>1</script>'];
         [$codigo, $html] = $render($usuarios->findById($nuevo));
         TestUtils::comprobar($codigo === 422 && !str_contains($html, '<script>1</script>') && $usuarios->findById($nuevo)->getDocumento() === null, 'Valida el DNI y escapa los valores rechazados');
+        $_POST['acepta_documento'] = ReglasPrivacidad::VERSION;
         $_POST['documento'] = '30123456'; $_POST['id_usuario'] = (string) $owner;
         [$codigo] = $render($usuarios->findById($nuevo));
         TestUtils::comprobar($codigo === 303 && (int) $repo->actualizar($nuevo)['nivel'] === 2 && $usuarios->findById($owner)->getDocumento() === '35123456', 'Carga el documento solo en la cuenta autenticada y pasa a Celeste si no tiene donaciones');

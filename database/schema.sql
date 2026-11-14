@@ -199,7 +199,7 @@ CREATE TABLE baneados (
     FOREIGN KEY (id_admin) REFERENCES usuarios(id)
 );
 
--- Seleccionar la base existente antes de importar. No modifica ni borra datos anteriores.
+-- Integración Mercado Pago Orders: cuatro tablas propias.
 CREATE TABLE IF NOT EXISTS mercadopago_cuentas (
     id_usuario INT PRIMARY KEY,
     mp_usuario VARCHAR(32) NOT NULL UNIQUE,
@@ -238,12 +238,6 @@ CREATE TABLE IF NOT EXISTS mercadopago_pagos (
     FOREIGN KEY (id_donacion) REFERENCES donacion(id)
 );
 
--- Checkout Pro Preferences, estado OAuth persistente y cola de notificaciones.
--- Conserva las orders anteriores. Los nuevos aportes usan Checkout Pro Preferences.
-ALTER TABLE mercadopago_pagos
-    ADD COLUMN IF NOT EXISTS preference_id VARCHAR(100) NULL UNIQUE,
-    ADD COLUMN IF NOT EXISTS payment_id VARCHAR(32) NULL UNIQUE;
-
 CREATE TABLE IF NOT EXISTS mercadopago_oauth_estados (
     state_hash CHAR(64) PRIMARY KEY,
     id_usuario INT NOT NULL,
@@ -254,25 +248,26 @@ CREATE TABLE IF NOT EXISTS mercadopago_oauth_estados (
     FOREIGN KEY (id_usuario) REFERENCES usuarios(id)
 );
 
-CREATE TABLE IF NOT EXISTS mercadopago_transacciones (
-    payment_id VARCHAR(32) PRIMARY KEY,
-    referencia CHAR(36) NOT NULL,
-    acreditado DECIMAL(12,2) NOT NULL DEFAULT 0,
-    estado VARCHAR(40) NOT NULL,
-    detalle VARCHAR(80) NOT NULL,
-    version_mp BIGINT NOT NULL,
-    id_donacion INT NULL UNIQUE,
-    FOREIGN KEY (referencia) REFERENCES mercadopago_pagos(referencia),
-    FOREIGN KEY (id_donacion) REFERENCES donacion(id)
-);
-
 CREATE TABLE IF NOT EXISTS mercadopago_notificaciones (
-    payment_id VARCHAR(32) PRIMARY KEY,
+    order_id VARCHAR(64) PRIMARY KEY,
     mp_usuario VARCHAR(32) NOT NULL,
     pendiente BOOLEAN NOT NULL DEFAULT TRUE,
     intentos INT NOT NULL DEFAULT 0,
     proximo_intento BIGINT NOT NULL DEFAULT 0,
     actualizado DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Agrega una tabla propia; no altera ninguna tabla original de main.
+-- Guarda la versión y fecha de cada aceptación, sin IP, documentos ni teléfono.
+CREATE TABLE IF NOT EXISTS privacidad_aceptaciones (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id_usuario INT NULL,
+    accion VARCHAR(32) NOT NULL,
+    version VARCHAR(24) NOT NULL,
+    id_recurso INT NULL,
+    aceptado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (id_usuario) REFERENCES usuarios(id) ON DELETE SET NULL,
+    INDEX privacidad_usuario_accion (id_usuario, accion)
 );
 
 -- Datos de demostración para una instalación nueva. Todas las cuentas usan

@@ -1,9 +1,19 @@
 <?php
 require_once __DIR__ . '/../servicios/MercadoPagoSeguridad.php';
 require_once __DIR__ . '/CampanaImagenesRepository.php';
+require_once __DIR__ . '/../servicios/ReglasPrivacidad.php';
 final class MercadoPagoRepository
 {
     public function __construct(private PDO $pdo) {}
+
+    public function confirmarVinculacion(int $usuario, Closure $iniciar): string
+    {
+        return $this->transaccion(function () use ($usuario, $iniciar): string {
+            $url = $iniciar();
+            ReglasPrivacidad::registrar($this->pdo, $usuario, 'vincular_mercadopago');
+            return $url;
+        });
+    }
 
     public function transaccion(Closure $accion): mixed
     {
@@ -58,29 +68,28 @@ final class MercadoPagoRepository
         return $q->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
-    public function encolarNotificacion(string $paymentId, string $mpUsuario): void
+    public function encolarNotificacion(string $orderId, string $mpUsuario): void
     {
-        $q = $this->pdo->prepare('INSERT INTO mercadopago_notificaciones (payment_id,mp_usuario) VALUES (?,?)
+        $q = $this->pdo->prepare('INSERT INTO mercadopago_notificaciones (order_id,mp_usuario) VALUES (?,?)
             ON DUPLICATE KEY UPDATE mp_usuario=VALUES(mp_usuario),pendiente=TRUE,proximo_intento=0,actualizado=CURRENT_TIMESTAMP');
-        $q->execute([$paymentId, $mpUsuario]);
+        $q->execute([$orderId, $mpUsuario]);
     }
 
-    /** El bloqueo vive hasta terminar el procesamiento, incluso con varios workers. */
+    /** Un aviso por order. El bloqueo serializa el trabajo entre workers. */
     public function procesarSiguienteNotificacion(Closure $procesar): ?bool
     {
         return $this->transaccion(function () use ($procesar): ?bool {
-            $q = $this->pdo->prepare('SELECT * FROM mercadopago_notificaciones WHERE pendiente=TRUE AND proximo_intento<=? ORDER BY proximo_intento,payment_id LIMIT 1 FOR UPDATE');
+            $q = $this->pdo->prepare('SELECT * FROM mercadopago_notificaciones WHERE pendiente=TRUE AND proximo_intento<=? ORDER BY proximo_intento,order_id LIMIT 1 FOR UPDATE');
             $q->execute([time()]);
             $evento = $q->fetch(PDO::FETCH_ASSOC);
             if (!$evento) return null;
             try {
                 $procesar($evento);
-                $this->pdo->prepare('UPDATE mercadopago_notificaciones SET pendiente=FALSE,intentos=0 WHERE payment_id=?')->execute([$evento['payment_id']]);
+                $this->pdo->prepare('UPDATE mercadopago_notificaciones SET pendiente=FALSE,intentos=0 WHERE order_id=?')->execute([$evento['order_id']]);
                 return true;
             } catch (Throwable $e) {
-                // No almacenar respuestas ni secretos; conservar el evento para reintentar.
-                $this->pdo->prepare('UPDATE mercadopago_notificaciones SET intentos=intentos+1,proximo_intento=? WHERE payment_id=?')
-                    ->execute([time() + min(3600, 30 * (2 ** min(7, (int) $evento['intentos']))), $evento['payment_id']]);
+                $this->pdo->prepare('UPDATE mercadopago_notificaciones SET intentos=intentos+1,proximo_intento=? WHERE order_id=?')
+                    ->execute([time() + min(3600, 30 * (2 ** min(7, (int) $evento['intentos']))), $evento['order_id']]);
                 return false;
             }
         });
@@ -138,50 +147,44 @@ final class MercadoPagoRepository
         return $pago;
     }
 
-    public function guardarPreferencia(string $ref, string $id, string $url): void
+    public function pagoPorOrder(string $order): ?array
     {
-        $q = $this->pdo->prepare('UPDATE mercadopago_pagos SET preference_id=?,checkout_url=?,actualizado=CURRENT_TIMESTAMP WHERE referencia=?');
+        $q = $this->pdo->prepare('SELECT * FROM mercadopago_pagos WHERE order_id=?');
+        $q->execute([$order]);
+        return $q->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public function guardarOrder(string $ref, string $id, string $url): void
+    {
+        $q = $this->pdo->prepare('UPDATE mercadopago_pagos SET order_id=?,checkout_url=?,actualizado=CURRENT_TIMESTAMP WHERE referencia=?');
         $q->execute([$id, $url, $ref]);
     }
 
-    /** El intento ya está bloqueado. Cada pago tiene su propio estado y donación. */
-    public function acreditarTransaccion(array $pago, string $id, int $centavos, string $estado, string $detalle, int $version): void
+    public function acreditarOrder(array $pago, int $centavos, string $estado, string $detalle, int $version): void
     {
-        $q = $this->pdo->prepare('SELECT * FROM mercadopago_transacciones WHERE payment_id=? FOR UPDATE');
-        $q->execute([$id]);
-        $anterior = $q->fetch(PDO::FETCH_ASSOC);
-        if ($anterior && $anterior['referencia'] !== $pago['referencia']) throw new RuntimeException('El pago pertenece a otro aporte.');
-        if ($anterior && $version < (int) $anterior['version_mp']) return;
-        $previo = $anterior ? MercadoPagoSeguridad::centavos($anterior['acreditado']) : 0;
-        if ($anterior && (in_array($anterior['estado'], ['refunded', 'charged_back'], true)
-            || ($anterior['detalle'] === 'partially_refunded' && $centavos > $previo))) return;
-        if ($previo > 0 && !in_array($estado, ['approved', 'in_mediation', 'refunded', 'charged_back'], true)) return;
-        $idDonacion = $anterior['id_donacion'] ?? null;
+        $idDonacion = $pago['id_donacion'];
         if ($centavos > 0 && $idDonacion === null) {
             $q = $this->pdo->prepare('INSERT INTO donacion (id_usuario,id_camp,cantidad) VALUES (?,?,?)');
             $q->execute([$pago['id_usuario'], $pago['id_camp'], $pago['monto']]);
             $idDonacion = (int) $this->pdo->lastInsertId();
         }
-        $q = $this->pdo->prepare('INSERT INTO mercadopago_transacciones (payment_id,referencia,acreditado,estado,detalle,version_mp,id_donacion) VALUES (?,?,?,?,?,?,?)
-            ON DUPLICATE KEY UPDATE acreditado=VALUES(acreditado),estado=VALUES(estado),detalle=VALUES(detalle),version_mp=VALUES(version_mp),id_donacion=VALUES(id_donacion)');
-        $q->execute([$id, $pago['referencia'], MercadoPagoSeguridad::pesos($centavos), $estado, $detalle, $version, $idDonacion]);
-        $q = $this->pdo->prepare('SELECT SUM(acreditado) FROM mercadopago_transacciones WHERE referencia=?');
-        $q->execute([$pago['referencia']]);
-        $total = MercadoPagoSeguridad::centavos($q->fetchColumn());
-        $delta = $total - MercadoPagoSeguridad::centavos($pago['acreditado']);
+        $delta = $centavos - MercadoPagoSeguridad::centavos($pago['acreditado']);
         if ($delta !== 0) {
             $q = $this->pdo->prepare('UPDATE camp SET logrado=logrado + ? WHERE id=?');
             $q->execute([($delta < 0 ? '-' : '') . MercadoPagoSeguridad::pesos(abs($delta)), $pago['id_camp']]);
         }
-        // Un intento rechazado no oculta otro pago aprobado de la misma preferencia.
-        if ($total > 0) {
-            $estado = 'approved';
-            $q = $this->pdo->prepare("SELECT COUNT(*) FROM mercadopago_transacciones WHERE referencia=? AND detalle='partially_refunded'");
-            $q->execute([$pago['referencia']]);
-            $detalle = $q->fetchColumn() > 0 ? 'partially_refunded' : 'accredited';
-        }
-        $q = $this->pdo->prepare('UPDATE mercadopago_pagos SET acreditado=?,estado=?,detalle=?,version_mp=GREATEST(version_mp,?),payment_id=?,id_donacion=COALESCE(id_donacion,?),actualizado=CURRENT_TIMESTAMP WHERE referencia=?');
-        $q->execute([MercadoPagoSeguridad::pesos($total), $estado, $detalle, $version, $id, $idDonacion, $pago['referencia']]);
+        $q = $this->pdo->prepare('UPDATE mercadopago_pagos SET acreditado=?,estado=?,detalle=?,version_mp=?,id_donacion=?,actualizado=CURRENT_TIMESTAMP WHERE referencia=?');
+        $q->execute([MercadoPagoSeguridad::pesos($centavos), $estado, $detalle, $version, $idDonacion, $pago['referencia']]);
+    }
+
+    /** Llamar solo después de autorizar el acceso del donante al resultado. */
+    public function telefonoCreador(array $pago): ?string
+    {
+        if (MercadoPagoSeguridad::centavos($pago['acreditado']) <= 0) return null;
+        $q = $this->pdo->prepare("SELECT telefono FROM usuarios WHERE id=? AND estado_cuenta='activa'");
+        $q->execute([$pago['id_creador']]);
+        $telefono = $q->fetchColumn();
+        return is_string($telefono) && trim($telefono) !== '' ? trim($telefono) : null;
     }
 
     public function historial(int $usuario): array
@@ -191,10 +194,9 @@ final class MercadoPagoRepository
             FROM mercadopago_pagos p JOIN camp c ON c.id=p.id_camp WHERE p.id_usuario=?
             UNION ALL SELECT NULL,d.cantidad,d.cantidad,\'processed\',\'accredited\',d.fecha_hora,c.id,c.nombre,c.estado,c.monetaria,c.imagen,COALESCE(s.nombre,ci.nombre,\'Insumos\')
             FROM donacion d JOIN camp c ON c.id=d.id_camp LEFT JOIN mercadopago_pagos p ON p.id_donacion=d.id
-            LEFT JOIN mercadopago_transacciones t ON t.id_donacion=d.id
             LEFT JOIN categoria_insumos ci ON ci.id=d.id_categoria_insumos
             LEFT JOIN sub_categoria_insumos s ON s.id=d.id_sub_categoria_insumos
-            WHERE d.id_usuario=? AND p.referencia IS NULL AND t.payment_id IS NULL ORDER BY fecha_hora DESC');
+            WHERE d.id_usuario=? AND p.referencia IS NULL ORDER BY fecha_hora DESC');
         $q->execute([$usuario, $usuario]);
         $filas = $q->fetchAll(PDO::FETCH_ASSOC);
         $portadas = (new CampanaImagenesRepository($this->pdo))->portadas(array_column($filas, 'id_camp'));

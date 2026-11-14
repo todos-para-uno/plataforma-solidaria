@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../repositorios/CrearCampanaRepository.php';
+require_once __DIR__ . '/../servicios/ReglasPrivacidad.php';
 require_once __DIR__ . '/../repositorios/CatCampRepository.php';
 require_once __DIR__ . '/../modelos/Usuarios.php';
 require_once __DIR__ . '/../seguridad/Csrf.php';
@@ -28,10 +29,12 @@ final class CrearCampanaController
                 try {
                     $clave = $_POST['clave'] ?? null;
                     if (!is_string($clave) || !isset($_SESSION['crear_campana_claves'][$clave])) throw new InvalidArgumentException('El formulario ya se usó o venció. Revisá Mis campañas antes de volver a publicar.');
+                    ReglasPrivacidad::exigir($_POST, 'acepta_publicacion');
                     $resultado = $this->archivos->validar($_FILES['imagenes'] ?? null);
                     if ($resultado['errores']) throw new InvalidArgumentException(implode(' ', $resultado['errores']));
                     $id = (new CrearCampanaRepository($this->pdo))->publicar($usuario->getId(), $entrada,
-                        function (int $id) use ($resultado, &$rutasGuardadas): void {
+                        function (int $id) use ($resultado, &$rutasGuardadas, $usuario): void {
+                            ReglasPrivacidad::registrar($this->pdo, $usuario->getId(), 'publicar_campana', $id);
                             $rutasGuardadas = $this->archivos->guardar($resultado['archivos']);
                             if ($rutasGuardadas) (new CampanaImagenesRepository($this->pdo))->guardarParaCampana($id, $rutasGuardadas);
                         });

@@ -182,6 +182,7 @@ $rutas['actualizar_documento'] ??= ($rutaBase ?? '../../public_php') . '/index.p
                 (static function (array $usuario, array $rutas, string $csrfToken, array $datosPerfil): void {
                     $cuentaNombre = $usuario['nombre'];
                     $cuentaApellido = $usuario['apellido'] ?? '';
+                    $cuentaTelefono = $usuario['telefono'] ?? '';
                     $tieneAvatar = !empty($usuario['avatar']);
                     $inicialPerfil = mb_strtoupper(mb_substr($cuentaNombre, 0, 1));
                     require __DIR__ . '/parciales/formulario_perfil.php';
@@ -192,7 +193,7 @@ $rutas['actualizar_documento'] ??= ($rutaBase ?? '../../public_php') . '/index.p
                 <?php if (!$tieneDocumento): ?>
                     <div class="tarjeta perfil-form-tarjeta">
                         <h3>Completá tu documento</h3>
-                        <p class="perfil-form-descripcion">Ingresá tu tipo y número de documento para avanzar en los niveles de confianza.</p>
+                        <div class="aviso-datos" id="aviso-documento"><p><strong>Tu documento queda en tu cuenta.</strong> El número no se muestra en campañas ni a otros usuarios. Lo usamos para asignar tu nivel de confianza.</p><p>Si todavía estás en nivel blanco, cargarlo te permite pasar a celeste. No equivale a una verificación oficial de identidad.</p><details><summary>Más información sobre tus datos</summary><p>Solo compartimos el nivel de confianza en las campañas. Podés consultar la <a href="<?= escapar($rutas['privacidad']) ?>" target="_blank" rel="noopener">información de privacidad</a> antes de decidir.</p></details></div>
                         
                         <form action="<?= escapar($rutas['actualizar_documento']) ?>" method="post">
                             <input type="hidden" name="csrf_token" value="<?= escapar($csrfToken) ?>">
@@ -207,9 +208,11 @@ $rutas['actualizar_documento'] ??= ($rutaBase ?? '../../public_php') . '/index.p
                             <div class="campo">
                                 <label for="documento">Número de documento</label>
                                 <input type="text" id="documento" name="documento" placeholder="Ej. 35123456"
-                                       maxlength="30" value="<?= escapar($documento) ?>" required />
+                                       maxlength="30" value="<?= escapar($documento) ?>" required aria-describedby="aviso-documento" />
                             </div>
 
+                            <?php require_once __DIR__ . '/../servicios/ReglasPrivacidad.php'; ?>
+                            <label class="aceptacion-datos"><input type="checkbox" name="acepta_documento" value="<?= escapar(ReglasPrivacidad::VERSION) ?>" required> <span>Leí el aviso y autorizo el uso de mi documento para asignar mi nivel de confianza.</span></label>
                             <button type="submit" class="boton">Guardar documento</button>
                         </form>
                     </div>

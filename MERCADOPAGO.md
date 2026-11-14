@@ -1,116 +1,121 @@
-# Mercado Pago — Marketplace con Checkout Pro · Argentina · preferences · PHP REST
+# Mercado Pago — Checkout Pro con Orders · Argentina · PHP REST
 
-Cada creador vincula su propia cuenta mediante OAuth. Las donaciones se crean con el token de ese creador, en ARS y sin comisión de la plataforma (`marketplace_fee: 0`). El checkout se abre en Mercado Pago mediante `init_point`. Las comisiones propias de Mercado Pago siguen aplicándose.
+Cada creador vincula su cuenta mediante OAuth. Los nuevos aportes usan **Orders API** (`POST /v1/orders`) con el token del creador, importes en ARS, `processing_mode: manual` y redirección a `checkout_url`. La plataforma no cobra comisión; las comisiones de Mercado Pago siguen aplicándose.
+
+La documentación oficial consultada el 14/11/2026 describe Checkout Pro con Orders. Las guías antiguas del plugin que lo limitan a Preferences no reflejan ese contrato actual. No confundir este recorrido con Checkout API y su formulario de tarjetas dentro del sitio.
 
 ## 1. Instalación y migración
 
-Se conserva el cliente REST con cURL del proyecto PHP. No se agregaron dependencias de Composer ni npm. Requiere PHP con `curl`, `sodium` y `pdo_mysql`.
+Se conserva PHP y el cliente REST con cURL. No hacen falta dependencias nuevas de Composer, npm ni un formulario de tarjetas. Usar PHP actualizado y las extensiones `curl`, `sodium` y `pdo_mysql`, además de los requisitos generales del README.
 
-En una base existente, respaldar los datos y aplicar **solo las migraciones pendientes**, con un usuario de administración:
+Respaldar la base e importar **solo lo pendiente**, seleccionando la base correcta en phpMyAdmin:
 
-1. `database/migrations/20261031_mercadopago.sql`.
-2. `database/migrations/20261031_donaciones_invitados.sql`.
-3. `database/migrations/20261103_mercadopago_autorizacion.sql`.
-4. `database/migrations/20261104_mercadopago_preferences.sql`.
+1. `database/migrations/20261031_mercadopago.sql`: cuentas y aportes.
+2. `database/migrations/20261103_mercadopago_autorizacion.sql`: permisos OAuth y estado de reautorización. Ejecutar una sola vez; omitir si ya existen `scope` y `requiere_reautorizar`.
+3. `database/migrations/20261114_mercadopago_simplificar_orders.sql`: crea los estados OAuth y la cola única de Orders; retira únicamente estructuras antiguas de Mercado Pago que no contengan datos.
 
-Para esta actualización, si ya se usaba la rama `feat/mercadopago`, corresponde importar la última migración desde phpMyAdmin. Agrega identificadores de preferencia/pago, estados OAuth persistentes, transacciones individuales y una cola de notificaciones. Conserva las columnas y registros anteriores de Orders. El esquema completo `database/schema.sql` incluye la actualización para instalaciones nuevas; no volver a importarlo en una base con datos.
+Si ya se importó `20261114_mercadopago_orders.sql` o la migración histórica de Preferences, aplicar **solo el paso 3**, con el sitio y el worker detenidos durante la actualización. La migración conserva los intentos de aporte y traslada los avisos Orders a la cola única, incluidos los procesados y sus datos de reintento. Si encuentra transacciones, preferencias o avisos Payments antiguos, se detiene antes de modificar las tablas: esos datos requieren una conversión específica y no se descartan. También se detiene si dos colas atribuyen la misma order a receptores distintos. Requiere permisos para crear y ejecutar un procedimiento temporal en la base.
 
-**Estado de esta máquina:** el usuario aplicó la migración con permisos de administración. Se verificó después con las 127 comprobaciones de pagos sobre la base habitual; todas pasaron. No se ampliaron los permisos de `solidaria_app`.
+**Tablas activas: exactamente cuatro.**
+
+| Tabla | Responsabilidad |
+| --- | --- |
+| `mercadopago_cuentas` | Una cuenta autorizada por creador, tokens cifrados y renovación. |
+| `mercadopago_oauth_estados` | Intentos temporales de vinculación, de un solo uso. |
+| `mercadopago_pagos` | Intentos de aporte, order, estado, monto y acreditación. |
+| `mercadopago_notificaciones` | Un aviso por order, pendiente/procesado y reintentos. |
+
+Las tablas originales de `main` conservan su estructura. Al confirmar aportes, el código utiliza `donacion` y actualiza el progreso de `camp` como parte del comportamiento normal; no requiere agregarles ni quitarles columnas.
+
+`database/schema.sql` incluye las cuatro tablas para una base nueva. **No importarlo sobre una base con datos.** No volver a ejecutar las migraciones históricas de Preferences o la primera preparación de Orders después de simplificar, porque recrearían las estructuras retiradas. Las bases local y del VPS se actualizan por separado; Git no aplica SQL.
 
 ## 2. Credenciales y direcciones
 
-La aplicación seleccionada es `todosparauno` (`6921561117397304`). Se importaron Client ID y Client Secret mediante el plugin al archivo privado `config/mercadopago.local.php`, excluido de Git. Se conservó su clave de cifrado y `produccion=false`. La copia anterior está en `config/.mercadopago.local.php.before-plugin`, también privada. No se usa un Access Token fijo de la plataforma para cobrar por los creadores.
+Completar `config/mercadopago.local.php` a partir de `config/mercadopago.ejemplo.php`. Ese archivo es privado y está excluido de Git. Conservar la clave de cifrado si ya existen tokens guardados.
 
-Para otra instalación, copiar `config/mercadopago.ejemplo.php` al archivo local y completar sus campos allí. `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_URL_PUBLICA`, `MP_CLAVE_CIFRADO`, `MP_WEBHOOK_SECRET`, `MP_HABILITADO` y `MP_PRODUCCION` también se admiten como variables de entorno; el archivo local tiene prioridad. Nunca compartir ni versionar secretos o tokens de vendedores.
+- `habilitado`: activar solo cuando el entorno esté preparado.
+- `client_id`, `client_secret`: credenciales de la aplicación existente.
+- `clave_cifrado`: clave privada para cifrar tokens persistentes.
+- `produccion`: mantener `false` durante las pruebas.
+- `webhook_secret`: firma secreta de Webhooks de esa aplicación.
+- `url_publica`: origen HTTPS que sirve la plataforma, incluyendo su subcarpeta si corresponde.
 
-Con una URL HTTPS activa que sirva **únicamente `public_php/`**, configurar:
+Se admiten las variables `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_URL_PUBLICA`, `MP_CLAVE_CIFRADO`, `MP_WEBHOOK_SECRET`, `MP_HABILITADO` y `MP_PRODUCCION`. El archivo local tiene prioridad. No se usa un token fijo de la plataforma para cobrar por los creadores.
 
-| Campo | Valor |
+| Dirección | Uso |
 | --- | --- |
-| `url_publica` | `https://TU-DOMINIO` (incluir subcarpeta si corresponde) |
-| Retorno OAuth registrado en Developers | `https://TU-DOMINIO/mercadopago-retorno.php` |
-| Notificaciones | `https://TU-DOMINIO/index.php?ruta=mp_webhook` |
-| Evento en Developers | **Pagos** (`payment`) |
-| `webhook_secret` | Firma secreta de Webhooks de esa aplicación |
+| `https://TU-DOMINIO/mercadopago-retorno.php` | Retorno OAuth de esta implementación; debe coincidir exactamente con Developers y recibir el código en esta misma aplicación. |
+| `https://TU-DOMINIO/index.php?ruta=mp_webhook` | Receptor de notificaciones. Seleccionar **Order (Mercado Pago)**; el cuerpo usa `type: order`. |
+| `index.php?ruta=pago_resultado&referencia=...` | Resultado del aporte, accesible solo al donante o a la sesión invitada original. |
 
-Túnel temporal activo: `https://mean-councils-camcorders-equity.trycloudflare.com`. Ya está guardado en la configuración privada y registrado por el plugin como webhook de pruebas. Al reiniciar el túnel cambia la dirección y deben actualizarse los callbacks. El secreto local pasó la validación HMAC de una solicitud externa del simulador el 2026-11-04 a las 12:39 ART. La discrepancia previa con el prefijo mostrado por el plugin no debe usarse como prueba de secreto incorrecto. Esa solicitud era de Reclamos y se rechazó por tipo de evento; falta repetir con Pagos (`payment`). El plugin permite registrar webhooks, pero las herramientas disponibles no permiten editar la Redirect URL de OAuth ni la habilitación Marketplace de una aplicación existente. Esas opciones deben comprobarse en Developers. La URL de retorno debe coincidir exactamente y PKCE debe estar habilitado.
-
-La importación de credenciales no demuestra que la aplicación esté habilitada para OAuth de Marketplace. El rechazo anterior «La aplicación no está preparada para conectarse» sigue requiriendo una autorización externa para verificar su causa.
+La prueba independiente en `/prueba-mp/retorno.php` recibió correctamente consentimiento y código el 13/11, según informó la usuaria. Esa prueba no intercambia tokens y no es este callback de la plataforma. Antes de una prueba externa, resolver la publicación y el retorno exacto; no cambiar el registro de Developers ni sustituir la prueba independiente automáticamente. Los túneles históricos no se consideran activos.
 
 ## 3. Código del servidor
 
-- `app/servicios/MercadoPagoCliente.php`: API HTTPS, OAuth con formulario codificado, creación en `/checkout/preferences`, consultas en `/v1/payments/{id}` y búsqueda por referencia. Nunca registra respuestas o secretos.
-- `app/servicios/MercadoPagoServicio.php`: valida la campaña y el monto elegido por el donante, persiste el intento, resuelve el creador desde la base y usa exclusivamente su token OAuth. Crea una preferencia con moneda ARS, referencia propia, URLs HTTPS y comisión cero.
-- `app/repositorios/MercadoPagoRepository.php`: estados OAuth de un solo uso, tokens cifrados y renovación atómica, bloqueo de intentos y acreditación transaccional por ID de pago.
-- `app/controladores/MercadoPagoController.php`: sesión, CSRF, privacidad del resultado y retorno con consulta real a la API. Ignora el estado de pago recibido en la URL.
+- `MercadoPagoCliente`: permite exclusivamente OAuth, identidad de cuenta y Orders. Nunca registra tokens ni respuestas privadas.
+- `MercadoPagoServicio`: identifica al creador desde la campaña persistida, valida monto y correo, y crea la order con su token OAuth. Envía una referencia e idempotencia persistentes, importes decimales y retornos en `config.online`.
+- `MercadoPagoRepository`: bloquea el intento y acredita la diferencia respecto del monto ya confirmado. Conserva una donación por order y utiliza una única cola de avisos.
+- `MercadoPagoController`: exige sesión para vincular, CSRF para acciones del navegador y autorización para consultar resultados. Los webhooks usan HMAC y no dependen de cookies.
 
-Un reenvío del mismo formulario reutiliza la preferencia guardada. Se envía `X-Idempotency-Key`, pero no se presupone que Preferences garantice idempotencia remota: un timeout después de crearla puede producir otra preferencia. Crear una preferencia no cobra dinero. Cada pago confirmado tiene su propia fila y se acredita una sola vez, incluso si se notifican varios pagos para la misma referencia.
+Un reenvío reutiliza la order guardada. Si la llamada falla, el intento conserva la misma clave `X-Idempotency-Key`. La creación del checkout no se contabiliza como una donación confirmada.
+
+El retorno y el worker consultan `GET /v1/orders/{id}`. Comprueban referencia, vendedor, moneda, modo, importe y aplicación cuando la API incluye esa identificación. La versión se obtiene de `last_updated_date`, o del campo `version` si está disponible. Solo estados acreditados incrementan el progreso; reembolsos confirmados lo corrigen y un estado viejo no restaura dinero reembolsado. Se ignora el estado recibido en la URL del navegador.
 
 ## 4. Cliente y recorrido
 
-1. El creador inicia sesión desde la URL HTTPS y abre **Mi cuenta → Mercado Pago**.
-2. Pulsa **Conectar Mercado Pago** y autoriza con su vendedor de prueba. La vinculación exige consentimiento en Mercado Pago; el plugin no puede prestarlo por el vendedor.
-3. El donante abre una campaña monetaria activa y pulsa **Donar a esta campaña**.
-4. Ingresa el monto en ARS. Un visitante también puede donar sin registrarse, indicando su correo.
-5. **Donar con Mercado Pago** envía el formulario real de `app/vistas/donar.php`; se muestra el estado de preparación y se impiden reenvíos durante la redirección.
-6. Al volver, el servidor busca los pagos por su referencia y comprueba ID, receptor, moneda e importe antes de actualizar el progreso. **Consultar estado** permite reintentar si el proveedor todavía no confirmó el pago.
+1. El creador inicia sesión desde el sitio HTTPS y abre **Mi cuenta → Conectar Mercado Pago**.
+2. Autoriza su cuenta vendedora de prueba; el callback debe canjear el código y guardar los tokens cifrados.
+3. El donante elige una campaña monetaria activa, indica el monto y, si es invitado, su correo.
+4. **Donar con Mercado Pago** envía el formulario existente y abre el checkout de Mercado Pago. La interfaz indica preparación y bloquea envíos repetidos durante la redirección.
+5. El resultado muestra confirmación, espera o error según la consulta del servidor. **Consultar estado** permite volver a consultar.
 
-Los tokens, códigos OAuth y datos de tarjeta no se entregan al navegador de la aplicación. El visitante solo puede consultar su aporte desde su propia sesión.
+Los datos de tarjeta se ingresan en Mercado Pago. El navegador de la plataforma no recibe tokens OAuth, códigos de autorización ni respuestas completas de la API. Los invitados consultan su aporte desde su sesión original.
 
 ## 5. Webhook y worker
 
-Se aplicó la skill `mp-webhooks`: el receptor valida la firma HMAC-SHA256 de `data.id`, request-id y timestamp, comprueba que el ID del cuerpo coincida, guarda el evento y responde 200 sin llamar a Mercado Pago. Si no puede guardarlo, responde 503 para que se reintente.
+El receptor valida HMAC-SHA256 sobre `data.id` de la query, request-id y timestamp, comprueba coincidencia con el ID del cuerpo y acepta `order` con ID `ORD...`. Otros tipos de evento se rechazan. Si el cuerpo incluye aplicación o entorno, deben coincidir con la configuración.
 
-El worker consulta el pago con el token del receptor, verifica su referencia y datos reales, y acredita o descuenta reembolsos/contracargos en una transacción. El `user_id` del cuerpo solo enruta la consulta; no acredita dinero por sí mismo. Las notificaciones duplicadas son seguras y un fallo conserva el evento con espera progresiva para reintentar.
-
-Procesar una pasada:
+Después de validar, guarda el evento y responde 200 sin llamadas remotas. Si no puede guardarlo responde 503. Todos los avisos de Orders usan `mercadopago_notificaciones`, identificados por `order_id`. El worker comprueba el receptor contra el intento guardado y consulta la API antes de acreditar. Un fallo conserva el evento y programa un reintento.
 
 ```bash
 php utilidades/procesar_mercadopago.php
 ```
 
-En desarrollo, mantenerlo abierto en otra terminal:
+En desarrollo:
 
 ```bash
 php utilidades/procesar_mercadopago.php --watch
 ```
 
-En un servidor, ejecutar por cron cada minuto. No publicar `utilidades/` como directorio web. La renovación de tokens y la cola requieren las migraciones de esta versión.
+En el servidor se puede ejecutar por cron cada minuto. No publicar `utilidades/` ni la raíz del repositorio: el directorio público es `public_php/`.
 
 ## 6. Pruebas
 
-El plugin recuperó un comprador de prueba ya existente y agregó **ARS 1.000 de saldo ficticio**. Sus datos de acceso están en `config/.mercadopago.local.php.comprador.md`, privado y excluido de Git. Son para iniciar sesión en el checkout; no deben usarse como credenciales de la aplicación. Se conserva el vendedor de prueba que ya tiene el usuario.
-
-Con la base actualizada:
+Las pruebas automáticas reemplazan el transporte de Mercado Pago por respuestas ficticias; no realizan pagos. Usar una base de pruebas preparada y un usuario con los permisos necesarios para crear tablas temporales cuando corresponda.
 
 ```bash
-php tests/run_tests.php modelos MercadoPagoSeguridad
 php tests/run_tests.php controladores MercadoPagoController
 php tests/run_tests.php
 ```
 
-La API se sustituye en las pruebas automáticas: no realizan cobros. La suite de pagos pasó en una base aislada y verifica Preferences, receptor, importe, moneda, OAuth/PKCE, replay, renovación, privacidad, CSRF, múltiples pagos por preferencia, acreditación única, reembolsos, cola y recuperación de fallos.
+La suite MercadoPagoController verifica Orders, OAuth y el historial combinado de dinero e insumos. Incluyen consentimiento simulado, PKCE, renovación, privacidad, CSRF, donantes invitados, idempotencia, receptor/moneda/importe, acreditación única, reembolsos, orden temporal y procesamiento de notificaciones.
 
-La prueba externa queda pendiente de la migración en la base habitual, una URL HTTPS activa, el retorno OAuth registrado, la firma secreta correcta y el consentimiento del vendedor. Después, pagar con el comprador de prueba, ejecutar el worker y comprobar la entrega con `notifications_history`. No se hizo ningún cobro real ni se activó producción.
+Las aceptaciones de vinculación se registran en `privacidad_aceptaciones`; aplicar también `database/migrations/20261114_privacidad_aceptaciones.sql` en instalaciones existentes. Esa tabla no cambia la estructura de main ni las cuatro tablas de Mercado Pago.
+
+La prueba externa requiere una plataforma publicada por HTTPS, migraciones aplicadas, callback correcto y consentimiento real del vendedor **de prueba**. Reutilizar las cuentas existentes; no crear cuentas nuevas ni usar dinero real. Los datos privados del comprador previamente preparado no se publican en esta guía. La aceptación de la API, el pago de prueba y la entrega remota de webhooks deben comprobarse por separado: las pruebas simuladas no los certifican.
 
 ## 7. Documentación
 
-- [Marketplace y Checkout Pro](https://www.mercadopago.com.ar/developers/es/docs/split-payments/split-1-1/integration-configuration/integrate-marketplace).
-- [Obtener información del pago](https://www.mercadopago.com.ar/developers/es/reference/online-payments/checkout-pro-preferences/get-payment/get).
-- [Webhooks y firma](https://www.mercadopago.com.ar/developers/es/docs/your-integrations/notifications/webhooks).
+- [Crear la order de Checkout Pro](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/create-order).
+- [URLs de retorno](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/web-integration/configure-back-urls).
+- [Obtener la order](https://www.mercadopago.com.ar/developers/es/reference/online-payments/checkout-pro/get-order/get).
+- [Notificaciones y firma del tópico order](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/notifications).
+- [Estados de la order](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro-orders/payment-management/status/order-status).
 - [OAuth y PKCE](https://www.mercadopago.com.ar/developers/es/docs/security/oauth/creation).
 
-## 8. Límites y verificaciones pendientes
+## 8. Límites antes de producción
 
-- Checkout Pro usa Preferences. Se eliminó la creación incorrecta de Orders del flujo nuevo. Las filas anteriores se conservan para revisión y no se convierten automáticamente en pagos de Preferences.
-- Las pruebas simuladas no certifican el consentimiento OAuth, la habilitación de Marketplace ni la entrega remota de notificaciones.
-- El validador específico de Checkout Pro del plugin pasó. El validador general de Marketplace reporta varias ausencias porque busca patrones JavaScript y nombres de configuración distintos de este proyecto PHP; esas salidas se documentan en la revisión y no se presentan como una aprobación.
-- No se implementó una tarea periódica de búsqueda de todos los pagos: la cola procesa notificaciones y el retorno/consulta manual concilia por referencia. Antes de producción, definir monitoreo y conciliación periódica.
-- El historial de donaciones conserva los montos originales y muestra el total acreditado para la referencia. Cada pago remoto se concilia por separado, incluso ante reembolsos.
-- No se agregan formularios de tarjetas, SDKs ni nombres, documentos o domicilios ficticios para satisfacer un puntaje de calidad.
-
-## 9. Próximos pasos
-
-1. Webhooks (`mp-webhooks`): aplicar la migración, disponer de HTTPS, registrar el callback con el plugin y comprobar la firma con una notificación real de prueba.
-2. Pruebas (`mp-test-setup`): vincular al vendedor existente y donar con el comprador recuperado y su saldo ficticio.
-3. Revisión (`mp-review`): consultar `docs/investigaciones/mercadopago-revision.md`, evaluar el ID del primer pago de prueba y completar la homologación que corresponda antes de producción.
+- Faltan la prueba externa de pago y la confirmación de entrega del webhook para esta implementación.
+- Configurar worker, copias de seguridad, monitoreo y reconciliación periódica antes de habilitar producción.
+- El historial conserva el monto original del aporte y su estado; el progreso usa el monto neto confirmado después de reembolsos.
+- Los validadores antiguos del plugin que presuponen Preferences no certifican Checkout Pro con Orders. La verificación de esta implementación sigue la documentación oficial actual y sus pruebas de contrato.

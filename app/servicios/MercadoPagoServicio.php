@@ -205,29 +205,97 @@ final class MercadoPagoServicio
         $token = $this->token((int) $campana['owner_id'], $cuenta['mp_usuario']);
         return $this->conAutorizacion((int) $campana['owner_id'], $token, fn () => $this->repositorio->transaccion(function () use ($referencia, $mail, $campana, $token): string {
             $pago = $this->repositorio->pago($referencia, true);
-            if ($pago['preference_id'] !== null) return $pago['checkout_url'];
-            if ($pago['order_id'] !== null) throw new RuntimeException('Este aporte pertenece a la integración anterior. Consultá su estado antes de iniciar otro.');
+            if ($pago['order_id'] !== null) return $pago['checkout_url'];
             $retorno = $this->url('pago_resultado', ['referencia' => $referencia]);
-            $preferencia = $this->cliente->solicitar('POST', '/checkout/preferences', [
-                'items' => [['id' => (string) $campana['id'], 'title' => 'Donación a ' . $campana['nombre'],
-                    'description' => 'Aporte solidario a la campaña ' . $campana['nombre'],
-                    'unit_price' => (float) $pago['monto'], 'quantity' => 1, 'currency_id' => 'ARS']],
-                'payer' => ['email' => $pago['correo_donante']],
-                'external_reference' => $referencia, 'marketplace_fee' => 0,
-                'statement_descriptor' => 'TODOSPARAUNO',
-                'back_urls' => ['success' => $retorno, 'failure' => $retorno, 'pending' => $retorno],
-                'auto_return' => 'approved',
-                'notification_url' => $this->url('mp_webhook'),
+            $order = $this->cliente->solicitar('POST', '/v1/orders', [
+                'type' => 'online', 'processing_mode' => 'manual', 'total_amount' => $pago['monto'],
+                'external_reference' => $referencia, 'payer' => ['email' => $pago['correo_donante']],
+                'items' => [['title' => 'Aporte a ' . $campana['nombre'], 'unit_price' => $pago['monto'], 'quantity' => 1]],
+                'config' => ['online' => ['success_url' => $retorno, 'failure_url' => $retorno, 'pending_url' => $retorno, 'auto_return' => 'all']],
             ], $token, $referencia);
-            $id = $preferencia['id'] ?? null;
-            $url = $preferencia['init_point'] ?? null;
-            if (!is_string($id) || !preg_match('/^[A-Za-z0-9-]{1,100}$/D', $id) || !self::checkoutValido($url)
-                || ($preferencia['external_reference'] ?? null) !== $referencia
-                || (string) ($preferencia['collector_id'] ?? '') !== $pago['mp_receptor']) {
+            $id = $order['id'] ?? null;
+            $url = $order['checkout_url'] ?? null;
+            if (!is_string($id) || !preg_match('/^ORD[A-Z0-9]{1,60}$/D', $id) || !self::checkoutValido($url)) {
                 throw new RuntimeException('No se recibió un enlace de pago válido. Reintentá este mismo aporte.');
             }
-            $this->repositorio->guardarPreferencia($referencia, $id, $url);
+            $this->verificarOrder($pago, $order, $id);
+            $this->repositorio->guardarOrder($referencia, $id, $url);
             return $url;
+        }));
+    }
+
+    private function verificarOrder(array $pago, array $order, string $id): void
+    {
+        if (($order['id'] ?? null) !== $id || ($order['external_reference'] ?? null) !== $pago['referencia']
+            || (string) ($order['user_id'] ?? '') !== $pago['mp_receptor'] || ($order['currency'] ?? null) !== 'ARS'
+            || ($order['type'] ?? null) !== 'online' || ($order['processing_mode'] ?? null) !== 'manual' || self::centavosApi($order['total_amount'] ?? null) !== MercadoPagoSeguridad::centavos($pago['monto'])
+            || (isset($order['integration_data']['application_id']) && (string) $order['integration_data']['application_id'] !== $this->config['client_id'])
+            || (bool) $pago['produccion'] !== $this->config['produccion']) {
+            throw new RuntimeException('La operación no coincide con el aporte registrado. No se acreditó.');
+        }
+    }
+
+    public function sincronizar(string $referencia): void
+    {
+        $this->verificarConfiguracion();
+        $actual = $this->repositorio->pago($referencia);
+        if ($actual === null || $actual['order_id'] === null) return;
+        $token = $this->token((int) $actual['id_creador'], $actual['mp_receptor']);
+        $this->conAutorizacion((int) $actual['id_creador'], $token, fn () => $this->repositorio->transaccion(function () use ($referencia, $token): void {
+            $pago = $this->repositorio->pago($referencia, true);
+            if ($pago === null || $pago['order_id'] === null) return;
+            // Consultar DESPUÉS de bloquear evita aplicar dos snapshots en orden inverso.
+            $order = $this->cliente->solicitar('GET', '/v1/orders/' . $pago['order_id'], null,
+                $token);
+            $this->verificarOrder($pago, $order, $pago['order_id']);
+            $fecha = $order['last_updated_date'] ?? null;
+            if (is_string($fecha)) {
+                $segundos = strtotime($fecha);
+                if ($segundos === false) throw new RuntimeException('La fecha de la order no es válida.');
+                $version = $segundos * 1000 + (int) (new DateTimeImmutable($fecha))->format('v');
+            } elseif (isset($order['version']) && is_int($order['version']) && $order['version'] > 0) {
+                $version = $order['version'];
+            } else {
+                throw new RuntimeException('La order no incluye una versión verificable.');
+            }
+            if ($version > 0 && $version < (int) $pago['version_mp']) return;
+            $estado = $order['status'] ?? '';
+            $detalle = $order['status_detail'] ?? '';
+            if (!in_array($estado, ['created', 'processing', 'processed', 'action_required', 'failed', 'canceled', 'refunded', 'charged_back', 'expired'], true) || !is_string($detalle) || strlen($estado) > 40 || strlen($detalle) > 80) {
+                throw new RuntimeException('Estado de pago inválido.');
+            }
+            $anterior = MercadoPagoSeguridad::centavos($pago['acreditado']);
+            $acreditado = $anterior;
+            if ($estado === 'processed' && in_array($detalle, ['accredited', 'partially_refunded'], true)) {
+                $total = self::centavosApi($order['total_paid_amount'] ?? null);
+                if ($total !== MercadoPagoSeguridad::centavos($pago['monto'])) throw new RuntimeException('El importe pagado no coincide.');
+                $reembolsado = 0;
+                if ($detalle === 'partially_refunded') {
+                    $devoluciones = $order['transactions']['refunds'] ?? [];
+                    if (!is_array($devoluciones) || $devoluciones === []) throw new RuntimeException('No se pudo verificar el reembolso parcial.');
+                    $ids = [];
+                    foreach ($devoluciones as $devolucion) {
+                        if (!is_array($devolucion) || !is_string($devolucion['id'] ?? null)
+                            || !preg_match('/^REF[A-Z0-9]{1,60}$/D', $devolucion['id'])
+                            || isset($ids[$devolucion['id']])) throw new RuntimeException('Identificador de reembolso inválido o duplicado.');
+                        $ids[$devolucion['id']] = true;
+                        if (($devolucion['status'] ?? null) !== 'processed') continue;
+                        $importe = self::centavosApi($devolucion['amount'] ?? null);
+                        if ($importe <= 0 || $importe > $total - $reembolsado) throw new RuntimeException('Importe de reembolso inválido.');
+                        $reembolsado += $importe;
+                    }
+                    if ($reembolsado <= 0 || $reembolsado >= $total) throw new RuntimeException('Reembolso parcial inválido.');
+                }
+                $acreditado = $total - $reembolsado;
+                // Un snapshot antiguo no puede restaurar importes reembolsados.
+                if (in_array($pago['estado'], ['refunded', 'charged_back'], true)
+                    || ($pago['detalle'] === 'partially_refunded' && $acreditado > $anterior)) return;
+            } elseif (in_array($estado, ['refunded', 'charged_back'], true)) {
+                $acreditado = 0;
+            } elseif ($anterior > 0 || in_array($pago['estado'], ['refunded', 'charged_back'], true)) {
+                return; // No degradar un pago acreditado a un estado previo.
+            }
+            $this->repositorio->acreditarOrder($pago, $acreditado, $estado, $detalle, max($version, (int) $pago['version_mp']));
         }));
     }
 
@@ -246,74 +314,13 @@ final class MercadoPagoServicio
         return MercadoPagoSeguridad::centavos($valor);
     }
 
-    public function sincronizar(string $referencia, ?string $paymentId = null): void
-    {
-        $this->verificarConfiguracion();
-        $actual = $this->repositorio->pago($referencia);
-        if ($actual === null || $actual['preference_id'] === null) return;
-        $token = $this->token((int) $actual['id_creador'], $actual['mp_receptor']);
-        $this->conAutorizacion((int) $actual['id_creador'], $token, function () use ($referencia, $paymentId, $token): void {
-            if ($paymentId !== null) {
-                if (!preg_match('/^[0-9]{1,32}$/D', $paymentId)) throw new InvalidArgumentException('Identificador de pago inválido.');
-                $ids = [$paymentId];
-            } else {
-                // El retorno y la consulta manual buscan por nuestra referencia, nunca por status del navegador.
-                $busqueda = $this->cliente->solicitar('GET', '/v1/payments/search?external_reference=' . $referencia . '&limit=100', null, $token);
-                if (!is_array($busqueda['results'] ?? null) || ($busqueda['paging']['total'] ?? 0) > 100) {
-                    throw new RuntimeException('No se pudo consultar la lista completa de pagos. Reintentá la consulta.');
-                }
-                $ids = array_map(static fn ($p) => (string) ($p['id'] ?? ''), $busqueda['results']);
-            }
-            foreach (array_unique($ids) as $id) {
-                if (!preg_match('/^[0-9]{1,32}$/D', $id)) throw new RuntimeException('Identificador de pago inválido.');
-                $this->repositorio->transaccion(function () use ($referencia, $id, $token): void {
-                    $pago = $this->repositorio->pago($referencia, true);
-                    // El bloqueo serializa consultas y notificaciones del mismo aporte.
-                    $remoto = $this->cliente->solicitar('GET', '/v1/payments/' . $id, null, $token);
-                    $this->aplicarPago($pago, $remoto, $id);
-                });
-            }
-        });
-    }
-
-    private function aplicarPago(array $pago, array $remoto, string $id): void
-    {
-        if ((string) ($remoto['id'] ?? '') !== $id || ($remoto['external_reference'] ?? null) !== $pago['referencia']
-            || (string) ($remoto['collector_id'] ?? '') !== $pago['mp_receptor'] || ($remoto['currency_id'] ?? null) !== 'ARS'
-            || self::centavosApi($remoto['transaction_amount'] ?? null) !== MercadoPagoSeguridad::centavos($pago['monto'])
-            || (bool) $pago['produccion'] !== $this->config['produccion']) {
-            throw new RuntimeException('El pago no coincide con el aporte registrado. No se acreditó.');
-        }
-        $fecha = $remoto['date_last_updated'] ?? null;
-        $version = is_string($fecha) ? strtotime($fecha) : false;
-        if ($version === false) throw new RuntimeException('La fecha del pago no es válida.');
-        // Milisegundos evitan perder cambios dentro del mismo segundo.
-        $version = $version * 1000 + (int) (new DateTimeImmutable($fecha))->format('v');
-        $estado = $remoto['status'] ?? null;
-        $detalle = $remoto['status_detail'] ?? null;
-        if (!in_array($estado, ['approved', 'pending', 'in_process', 'authorized', 'in_mediation', 'rejected', 'cancelled', 'refunded', 'charged_back'], true)
-            || !is_string($detalle) || strlen($detalle) > 80) throw new RuntimeException('Estado de pago inválido.');
-        $acreditado = 0;
-        if (in_array($estado, ['approved', 'in_mediation'], true)) {
-            $total = MercadoPagoSeguridad::centavos($pago['monto']);
-            $reembolso = self::centavosApi($remoto['transaction_amount_refunded'] ?? null);
-            if ($reembolso > $total) throw new RuntimeException('El reembolso no coincide con el aporte.');
-            $acreditado = $total - $reembolso;
-            if ($reembolso > 0 && $reembolso < $total) $detalle = 'partially_refunded';
-        }
-        $this->repositorio->acreditarTransaccion($pago, $id, $acreditado, $estado, $detalle, $version);
-    }
-
-    /** Procesamiento de la cola fuera de la petición HTTP. user_id solo selecciona el token de consulta. */
+    /** El aviso solo identifica la order; la acreditación consulta sus datos reales. */
     public function procesarNotificacion(array $evento): void
     {
-        $cuenta = $this->repositorio->cuentaPorMp($evento['mp_usuario']);
-        if ($cuenta === null) throw new RuntimeException('El receptor todavía no tiene una cuenta vinculada.');
-        $token = $this->token((int) $cuenta['id_usuario'], $evento['mp_usuario']);
-        $remoto = $this->cliente->solicitar('GET', '/v1/payments/' . $evento['payment_id'], null, $token);
-        $ref = $remoto['external_reference'] ?? null;
-        $pago = is_string($ref) ? $this->repositorio->pago($ref) : null;
-        if ($pago === null || $pago['mp_receptor'] !== $evento['mp_usuario']) throw new RuntimeException('No se encontró el aporte del receptor.');
-        $this->sincronizar($ref, $evento['payment_id']);
+        $pago = $this->repositorio->pagoPorOrder($evento['order_id']);
+        if ($pago === null || $pago['mp_receptor'] !== $evento['mp_usuario']) {
+            throw new RuntimeException('No se encontró la order del receptor.');
+        }
+        $this->sincronizar($pago['referencia']);
     }
 }

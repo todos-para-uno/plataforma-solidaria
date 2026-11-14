@@ -11,6 +11,8 @@ return [
     'explorar'        => $rutaEntrada . '?ruta=buscador',
     'resultados_buscar' => $rutaEntrada . '?ruta=resultados_buscar',
     'como_funciona'   => $rutaEntrada . '?ruta=preguntas_frecuentes',
+    'privacidad' => $rutaEntrada . '?ruta=privacidad',
+    'terminos' => $rutaEntrada . '?ruta=terminos',
     'contacto'        => $rutaEntrada . '?ruta=contacto',
     'ingresar'        => $rutaEntrada . '?ruta=ingresar',
     'registro'        => $rutaEntrada . '?ruta=registro',

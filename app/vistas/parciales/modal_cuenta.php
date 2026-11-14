@@ -37,6 +37,7 @@ if (!function_exists('dato_cuenta')) {
 }
 
 $usuarioCuenta = $usuario ?? [];
+$cuentaTelefono = (string) dato_cuenta($usuarioCuenta, 'telefono');
 $cuentaNombre   = (string) dato_cuenta($usuarioCuenta, 'nombre');
 $nombre   = htmlspecialchars($cuentaNombre, ENT_QUOTES, 'UTF-8');
 $apellido = htmlspecialchars((string) dato_cuenta($usuarioCuenta, 'apellido'), ENT_QUOTES, 'UTF-8');

@@ -9,6 +9,8 @@ $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $esLectura = in_array($metodo, ['GET', 'HEAD'], true);
 $vistas = [
     'inicio' => 'index.php',
+    'privacidad' => 'privacidad.php',
+    'terminos' => 'terminos.php',
     'preguntas_frecuentes' => 'preguntas_frecuentes.php',
 
     

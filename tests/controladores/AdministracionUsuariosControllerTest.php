@@ -51,7 +51,7 @@ function administracionUsuariosControllerTest(PDO $pdo): void
         TestUtils::comprobar($http === 403, 'API administrativa: usuario común rechazado aunque la sesión diga admin.');
         [$http, $datos] = $solicitar('buscar', $idAdmin, ['q' => 'Usuario buscable', 'limite' => '15', 'pagina' => '1']);
         TestUtils::comprobar($http === 200 && count($datos['usuarios'] ?? []) === 1 && (int) $datos['usuarios'][0]['id'] === $idUsuario, 'API administrativa: búsqueda paginada por nombre.');
-        TestUtils::comprobar(!array_key_exists('pass', $datos['usuarios'][0]), 'API administrativa: búsqueda no revela hashes.');
+        TestUtils::comprobar(!array_key_exists('pass', $datos['usuarios'][0]) && !array_key_exists('telefono', $datos['usuarios'][0]), 'API administrativa: búsqueda no revela hashes ni teléfonos privados.');
         TestUtils::comprobar((int) $datos['usuarios'][0]['documento_cargado'] === 0, 'Un usuario sin documento aparece sin tilde.');
         (new ConfianzaRepository($pdo))->guardarDocumento($idUsuario, 'DNI', '35123456');
         [$http, $datos] = $solicitar('buscar', $idAdmin, ['q' => 'Usuario buscable', 'limite' => '15', 'pagina' => '1']);

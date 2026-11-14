@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/ImagenPerfil.php';
+require_once __DIR__ . '/ReglasPrivacidad.php';
 require_once __DIR__ . '/../repositorios/UsuariosRepository.php';
 
 final class PerfilUsuario
@@ -16,6 +17,15 @@ final class PerfilUsuario
         $editado = clone $cuenta;
         $editado->setNombre($datos['nombre']);
         $editado->setApellido($datos['apellido']);
+        $telefono = $datos['telefono'] ?? $cuenta->getTelefono();
+        if ($telefono !== null && !is_string($telefono)) throw new InvalidArgumentException('El teléfono no es válido.');
+        $telefono = is_string($telefono) && trim($telefono) !== '' ? trim($telefono) : null;
+        if ($telefono !== null && !preg_match('/^\+?[0-9][0-9 ()-]{5,29}$/D', $telefono)) {
+            throw new InvalidArgumentException('Ingresá un teléfono de entre 6 y 30 caracteres, con números, espacios, paréntesis o guiones.');
+        }
+        $compartirTelefono = $telefono !== null && $telefono !== $cuenta->getTelefono();
+        if ($compartirTelefono) ReglasPrivacidad::exigir($datos, 'acepta_telefono');
+        $editado->setTelefono($telefono);
         $resultado = $this->imagenes->validar($archivo);
         if ($resultado['errores']) throw new InvalidArgumentException(implode(' ', $resultado['errores']));
         $eliminar = ($datos['eliminar_avatar'] ?? null) === '1';
@@ -36,8 +46,9 @@ final class PerfilUsuario
             $avatar = $nuevas[0] ?? ($eliminar ? null : $anterior['avatar']);
             (new UsuariosRepository($this->pdo))->save([
                 'id' => $cuenta->getId(), 'nombre' => $editado->getNombre(),
-                'apellido' => $editado->getApellido(), 'avatar' => $avatar,
+                'apellido' => $editado->getApellido(), 'avatar' => $avatar, 'telefono' => $editado->getTelefono(),
             ]);
+            if ($compartirTelefono) ReglasPrivacidad::registrar($this->pdo, $cuenta->getId(), 'compartir_telefono');
             if ($externa) $this->pdo->exec('RELEASE SAVEPOINT perfil_usuario');
             else $this->pdo->commit();
         } catch (Throwable $e) {

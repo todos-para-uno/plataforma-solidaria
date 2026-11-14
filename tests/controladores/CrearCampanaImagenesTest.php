@@ -23,7 +23,7 @@ function crearCampanaImagenesTest(PDO $pdo): void
         $_SERVER['REQUEST_METHOD']='GET';$_POST=[];$_FILES=[];unset($_SERVER['CONTENT_LENGTH']);
         [$codigo,$html]=$render();preg_match('/name="clave" value="([a-f0-9]{64})"/',$html,$clave);
         TestUtils::comprobar(str_contains($html,'multipart/form-data')&&str_contains($html,'data-carga-imagenes'),'Mantiene el formulario actual y agrega la carga múltiple de fotos');
-        $_POST=['csrf_token'=>Csrf::generar(),'clave'=>$clave[1],'nombre'=>$f['prefijo'].' Fotos','descripcion'=>'Dos objetivos y fotos','categoria'=>(string)$f['alimentos'],'tipo_ayuda'=>'insumos','provincia'=>'Buenos Aires','localidad'=>'La Plata','lat'=>'-34.92','lng'=>'-57.95','insumos'=>[['categoria'=>$cat,'nombre'=>'Arroz (kg)','cantidad'=>'20'],['categoria'=>$cat,'nombre'=>'Fideos','cantidad'=>'30']]];
+        $_POST=['acepta_publicacion'=>ReglasPrivacidad::VERSION,'csrf_token'=>Csrf::generar(),'clave'=>$clave[1],'nombre'=>$f['prefijo'].' Fotos','descripcion'=>'Dos objetivos y fotos','categoria'=>(string)$f['alimentos'],'tipo_ayuda'=>'insumos','provincia'=>'Buenos Aires','localidad'=>'La Plata','lat'=>'-34.92','lng'=>'-57.95','insumos'=>[['categoria'=>$cat,'nombre'=>'Arroz (kg)','cantidad'=>'20'],['categoria'=>$cat,'nombre'=>'Fideos','cantidad'=>'30']]];
         $datosValidos=$_POST;
         $_SERVER['REQUEST_METHOD']='POST';
         $_FILES=['imagenes'=>['name'=>['foto.png','otra.png'],'tmp_name'=>[$foto,$foto],'error'=>[0,0],'size'=>[filesize($foto),filesize($foto)],'type'=>['image/png','image/png']]];
@@ -38,7 +38,7 @@ function crearCampanaImagenesTest(PDO $pdo): void
         $antes=count(glob($tmp.'/destino/*'));[$codigo]=$render();
         TestUtils::comprobar($codigo===422&&count(glob($tmp.'/destino/*'))===$antes,'El doble envío no duplica imágenes ni campaña');
         $_SERVER['REQUEST_METHOD']='GET';$_POST=[];$_FILES=[];[$codigo,$html]=$render();preg_match('/name="clave" value="([a-f0-9]{64})"/',$html,$clave);
-        $_SERVER['REQUEST_METHOD']='POST';$_POST=['csrf_token'=>Csrf::generar(),'clave'=>$clave[1],'nombre'=>'Inválida','descripcion'=>'Prueba','tipo_ayuda'=>'insumos'];
+        $_SERVER['REQUEST_METHOD']='POST';$_POST=['acepta_publicacion'=>ReglasPrivacidad::VERSION,'csrf_token'=>Csrf::generar(),'clave'=>$clave[1],'nombre'=>'Inválida','descripcion'=>'Prueba','tipo_ayuda'=>'insumos'];
         $_FILES=['imagenes'=>['name'=>['script.php'],'tmp_name'=>[$foto],'error'=>[0],'size'=>[filesize($foto)]]];[$codigo]=$render();
         TestUtils::comprobar($codigo===422&&count(glob($tmp.'/destino/*'))===$antes,'Una foto inválida no genera archivos ni campañas');
         // Un fallo después de escribir la foto debe limpiar también el archivo físico.

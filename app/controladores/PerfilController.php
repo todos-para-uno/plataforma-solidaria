@@ -3,6 +3,7 @@ require_once __DIR__ . '/../repositorios/ConfianzaRepository.php';
 require_once __DIR__ . '/../repositorios/UsuariosRepository.php';
 require_once __DIR__ . '/../seguridad/Csrf.php';
 require_once __DIR__ . '/../servicios/PerfilUsuario.php';
+require_once __DIR__ . '/../servicios/ReglasPrivacidad.php';
 final class PerfilController
 {
     private ImagenPerfil $imagenes;
@@ -21,7 +22,9 @@ final class PerfilController
             $tipoDocumento = is_string($_POST['tipo_documento'] ?? null) ? $_POST['tipo_documento'] : '';
             $documento = is_string($_POST['documento'] ?? null) ? $_POST['documento'] : '';
             try {
-                $repo->guardarDocumento($cuenta->getId(), $_POST['tipo_documento'] ?? null, $_POST['documento'] ?? null);
+                ReglasPrivacidad::exigir($_POST, 'acepta_documento');
+                ReglasPrivacidad::confirmar($this->pdo, $cuenta->getId(), 'guardar_documento',
+                    fn () => $repo->guardarDocumento($cuenta->getId(), $_POST['tipo_documento'] ?? null, $_POST['documento'] ?? null));
                 $_SESSION['documento_guardado'] = true;
                 header('Location: ' . $rutaBase . '/index.php?ruta=perfil', true, 303); return;
             } catch (InvalidArgumentException $e) { http_response_code(422); $errores[] = $e->getMessage(); }

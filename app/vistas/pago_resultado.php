@@ -11,6 +11,9 @@ require __DIR__ . '/parciales/cabecera.php';
         <p>Monto del aporte: <strong><?= formatearPesos($pago['monto']) ?></strong></p>
         <p>Importe confirmado para el progreso: <strong><?= formatearPesos($pago['acreditado']) ?></strong></p>
         <p>El estado se confirma con Mercado Pago. Volver del checkout no significa que el pago esté aprobado.</p>
+        <?php if (!empty($telefonoCreador)): ?>
+            <aside class="aviso-datos"><p><strong>Contacto del creador</strong></p><p>Tu aporte está confirmado. Podés contactar a quien organiza esta campaña:</p><p><a href="tel:<?= escapar(preg_replace('/[^0-9+]/', '', $telefonoCreador)) ?>"><?= escapar($telefonoCreador) ?></a></p><p class="campo-ayuda">Este contacto es privado. No lo publiques ni lo compartas sin autorización.</p></aside>
+        <?php endif; ?>
         <form action="<?= escapar($rutas['mp_verificar']) ?>" method="post">
             <input type="hidden" name="csrf_token" value="<?= escapar($csrfToken) ?>">
             <input type="hidden" name="referencia" value="<?= escapar($pago['referencia']) ?>">

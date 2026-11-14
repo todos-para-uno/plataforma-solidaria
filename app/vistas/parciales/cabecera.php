@@ -52,6 +52,8 @@ if ($usuarioActual === null) {
         <link rel="icon" type="image/png" sizes="<?= $tamanoIcono ?>x<?= $tamanoIcono ?>" href="<?= escapar($rutaAssets) ?>/imagenes/favicons/favicon-todosparauno-<?= $tamanoIcono ?>x<?= $tamanoIcono ?>.png">
     <?php endforeach; ?>
     <link rel="stylesheet" href="<?= escapar($rutaAssets) ?>/css/base.css">
+    <link rel="stylesheet" href="<?= escapar($rutaAssets) ?>/css/privacidad.css">
+    <script src="<?= escapar($rutaAssets) ?>/js/privacidad.js" defer></script>
     <?php foreach ($estilosPagina as $hoja): ?>
         <link rel="stylesheet" href="<?= escapar($rutaAssets) ?>/css/<?= escapar($hoja) ?>">
     <?php endforeach; ?>

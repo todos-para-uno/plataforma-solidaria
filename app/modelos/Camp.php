@@ -96,9 +96,6 @@ class Camp extends RegistroDb
     {
         // En el constructor, el CBU y la ubicación se validan después con sus setters.
         if (isset($this->monetaria)) {
-            if ($monetaria && $this->cbu === null) {
-                throw new InvalidArgumentException('Las campañas monetarias deben tener un CBU.');
-            }
             if (!$monetaria && $this->id_ubicacion === null) {
                 throw new InvalidArgumentException('Las campañas de insumos deben tener una ubicación.');
             }
@@ -136,12 +133,7 @@ class Camp extends RegistroDb
 
     public function setCbu(?string $cbu): void
     {
-        if ($cbu === null) {
-            if ($this->monetaria) {
-                throw new InvalidArgumentException(
-                    'Las campañas monetarias deben tener un CBU.'
-                );
-            }
+        if ($cbu === null || trim($cbu) === '') {
             $this->cbu = null;
             return;
         }
