@@ -20,7 +20,10 @@ require __DIR__ . '/parciales/cabecera.php';
             <h2>Conectá tu cuenta</h2>
             <p>Vas a continuar en Mercado Pago para autorizar la conexión y después volverás a este sitio.</p>
         <?php endif; ?>
-        <?php if ($configurada): ?>
+        <?php if ($demoEnPreparacion): ?>
+            <p>La vinculación de cuentas está pausada mientras preparamos la demo.</p>
+            <button class="boton" type="button" disabled>Conexión pausada en esta demo</button>
+        <?php elseif ($configurada): ?>
             <?php if (!$config['produccion']): ?><p class="alerta alerta-aviso">Entorno de pruebas: conectá una cuenta de prueba.</p><?php endif; ?>
             <form action="<?= escapar($rutas['mp_conectar']) ?>" method="post">
                 <input type="hidden" name="csrf_token" value="<?= escapar($csrfToken) ?>">

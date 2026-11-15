@@ -112,7 +112,11 @@ $pctMonetaria = ($campana->getMonetaria() && $objetivoMonetario > 0)
                     <!-- Acciones -->
                     <div class="detalle-acciones">
                         <?php if ($campana->getMonetaria()): ?>
+                            <?php if ($demoEnPreparacion): ?>
+                            <button class="boton boton-donar boton-ancho" type="button" disabled>Donaciones pausadas en esta demo</button>
+                            <?php else: ?>
                             <a class="boton boton-donar boton-ancho" href="<?= escapar($rutas['donar'] . '&id=' . $campana->getId()) ?>">Donar a esta campaña</a>
+                            <?php endif; ?>
                         <?php else: ?>
                             <p class="texto-secundario">Acercá los insumos al punto de entrega. El creador registrará la recepción.</p>
                         <?php endif; ?>

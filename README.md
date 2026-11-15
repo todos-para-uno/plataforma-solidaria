@@ -20,6 +20,8 @@ Si recién te sumás al equipo, empezá por abrir la aplicación en tu máquina 
 
 ## Integración de Mercado Pago
 
+La demo muestra un aviso global y bloquea nuevos pagos y vinculaciones, incluso por URL directa. Para realizar pruebas coordinadas con TESTUSER, crear el archivo privado `config/demo.local.php` con `<?php return ['en_preparacion' => false];`. Esto retira el aviso y el bloqueo de preparación; no reemplaza la configuración ni habilita producción en Mercado Pago. Eliminar el archivo o usar `true` vuelve a pausar la demo. No usar cuentas ni pagos reales durante estas pruebas.
+
 La vinculación OAuth, los pagos con Checkout Pro mediante Orders y el historial están preparados para configurar y probar. Requieren las migraciones base de Mercado Pago y `database/migrations/20261114_mercadopago_simplificar_orders.sql`, configuración privada y una URL HTTPS para OAuth y webhooks. La prueba externa de pago sigue pendiente. Seguí [la guía de Mercado Pago](MERCADOPAGO.md). No hay credenciales incluidas ni se habilitan cobros al descargar el proyecto.
 
 ## Estado del proyecto

@@ -69,6 +69,15 @@ header('Content-Type: text/html; charset=UTF-8');
 $rutaBase = '.';
 $rutaAssets = './assets';
 
+// Bloquear también las solicitudes directas, antes de abrir sesión o consultar la BD.
+require_once __DIR__ . '/../config/demo.php';
+if (demoEnPreparacion() && in_array($ruta, ['mp_conectar', 'mp_retorno', 'donar'], true)) {
+    http_response_code(403);
+    header('Cache-Control: no-store');
+    require __DIR__ . '/../app/vistas/demo_pausada.php';
+    return;
+}
+
 // Las notificaciones externas no dependen de cookies, sesión ni CSRF de un usuario.
 if ($ruta === 'mp_webhook') {
     require_once __DIR__ . '/../config/conexion.php';

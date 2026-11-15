@@ -23,6 +23,8 @@
  *   <?php require __DIR__ . '/parciales/pie.php'; ?>
  */
 require_once __DIR__ . '/ayudantes.php';
+require_once __DIR__ . '/../../../config/demo.php';
+$demoEnPreparacion = demoEnPreparacion();
 
 $rutas = require __DIR__ . '/rutas.php';
 $tituloPagina = $tituloPagina ?? null;
@@ -65,6 +67,11 @@ if ($usuarioActual === null) {
 </head>
 <body>
 <a class="saltar-contenido" href="#contenido">Ir al contenido</a>
+<?php if ($demoEnPreparacion): ?>
+<aside class="aviso-demo" aria-label="Estado del sitio">
+    <div class="contenedor"><strong>Demo en preparación</strong> · Usá únicamente datos ficticios. No realices pagos ni vincules cuentas reales de Mercado Pago.</div>
+</aside>
+<?php endif; ?>
 
 <header class="cabecera">
     <div class="contenedor cabecera-interior">
