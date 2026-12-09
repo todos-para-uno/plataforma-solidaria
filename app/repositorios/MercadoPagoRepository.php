@@ -40,6 +40,16 @@ final class MercadoPagoRepository
         return $q->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
+    /** Estado para el panel de cuenta: no cargar tokens ni datos de otro entorno. */
+    public function estadoVinculacion(int $usuarioId, bool $produccion): string
+    {
+        $q = $this->pdo->prepare('SELECT requiere_reautorizar FROM mercadopago_cuentas WHERE id_usuario = ? AND produccion = ?');
+        $q->execute([$usuarioId, (int) $produccion]);
+        $cuenta = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$cuenta) return 'sin_vincular';
+        return $cuenta['requiere_reautorizar'] ? 'reautorizar' : 'vinculada';
+    }
+
     public function guardarEstado(string $state, int $usuario, string $verifier, string $volver): void
     {
         $q = $this->pdo->prepare('INSERT INTO mercadopago_oauth_estados (state_hash,id_usuario,verifier_cifrado,volver,vence_en) VALUES (?,?,?,?,?)');
@@ -132,16 +142,17 @@ final class MercadoPagoRepository
         return $q->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
-    public function crearIntento(string $ref, ?int $usuario, array $campana, array $cuenta, string $monto, string $mail, ?string $invitadoHash = null): array
+    public function crearIntento(string $ref, ?int $usuario, array $campana, array $cuenta, string $monto, string $mail, ?string $invitadoHash = null, string $origen = 'oauth', ?string $aplicacion = null): array
     {
         // INSERT IGNORE resuelve dos POST simultáneos del mismo formulario. Se compara el contenido después.
         $q = $this->pdo->prepare('INSERT IGNORE INTO mercadopago_pagos
-            (referencia,id_usuario,id_camp,id_creador,mp_receptor,produccion,monto,correo_donante,invitado_hash)
-            VALUES (?,?,?,?,?,?,?,?,?)');
-        $q->execute([$ref, $usuario, $campana['id'], $campana['owner_id'], $cuenta['mp_usuario'], (int) $cuenta['produccion'], $monto, $mail, $invitadoHash]);
+            (referencia,id_usuario,id_camp,id_creador,mp_receptor,produccion,monto,correo_donante,invitado_hash,origen_credencial,mp_aplicacion)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+        $q->execute([$ref, $usuario, $campana['id'], $campana['owner_id'], $cuenta['mp_usuario'], (int) $cuenta['produccion'], $monto, $mail, $invitadoHash, $origen, $aplicacion]);
         $pago = $this->pago($ref);
         if ($pago === null || ($pago['id_usuario'] === null ? null : (int) $pago['id_usuario']) !== $usuario || (int) $pago['id_camp'] !== (int) $campana['id']
-            || $pago['invitado_hash'] !== $invitadoHash || $pago['correo_donante'] !== $mail || $pago['monto'] !== $monto || $pago['mp_receptor'] !== $cuenta['mp_usuario']) {
+            || $pago['invitado_hash'] !== $invitadoHash || $pago['correo_donante'] !== $mail || $pago['monto'] !== $monto || $pago['mp_receptor'] !== $cuenta['mp_usuario']
+            || $pago['origen_credencial'] !== $origen || $pago['mp_aplicacion'] !== $aplicacion) {
             throw new InvalidArgumentException('Ese intento ya corresponde a otro aporte. Abrí nuevamente el formulario.');
         }
         return $pago;
@@ -189,9 +200,11 @@ final class MercadoPagoRepository
 
     public function historial(int $usuario): array
     {
+        // La donación se crea al acreditar: los intentos sin pago quedan fuera.
+        // Un aporte posteriormente reembolsado conserva su lugar y su estado.
         $q = $this->pdo->prepare('SELECT p.referencia,p.monto AS cantidad,p.acreditado,p.estado,p.detalle,p.creado AS fecha_hora,
             c.id AS id_camp,c.nombre AS campaña_nombre,c.estado AS campana_estado,1 AS monetaria,c.imagen,NULL AS insumo
-            FROM mercadopago_pagos p JOIN camp c ON c.id=p.id_camp WHERE p.id_usuario=?
+            FROM mercadopago_pagos p JOIN camp c ON c.id=p.id_camp WHERE p.id_usuario=? AND p.id_donacion IS NOT NULL
             UNION ALL SELECT NULL,d.cantidad,d.cantidad,\'processed\',\'accredited\',d.fecha_hora,c.id,c.nombre,c.estado,c.monetaria,c.imagen,COALESCE(s.nombre,ci.nombre,\'Insumos\')
             FROM donacion d JOIN camp c ON c.id=d.id_camp LEFT JOIN mercadopago_pagos p ON p.id_donacion=d.id
             LEFT JOIN categoria_insumos ci ON ci.id=d.id_categoria_insumos

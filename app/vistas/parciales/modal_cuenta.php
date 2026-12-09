@@ -121,13 +121,21 @@ $inicial  = htmlspecialchars(mb_strtoupper(mb_substr($cuentaNombre !== '' ? $cue
         <div class="fila-cuenta">
           <span class="fila-cuenta__etiqueta">Mercado Pago</span>
           <div class="fila-cuenta__valor">
-            <p>Conectá tu cuenta para recibir los aportes de tus campañas de dinero.</p>
-            <?php if (!empty($rutaCuentaMp)): ?>
-              <a class="boton boton-secundario boton-chico" href="<?= escapar($rutaCuentaMp) ?>" aria-describedby="cuenta-mercadopago-ayuda">Conectar Mercado Pago</a>
-              <p class="campo-ayuda" id="cuenta-mercadopago-ayuda">Continuarás a la vinculación de tu cuenta.</p>
+            <?php if (($estadoCuentaMp ?? '') === 'vinculada'): ?>
+              <p>Tu cuenta ya está vinculada a Mercado Pago.</p>
+              <a class="boton boton-secundario boton-chico" href="<?= escapar($rutaCuentaMp) ?>">Ver conexión</a>
+            <?php elseif (($estadoCuentaMp ?? '') === 'reautorizar'): ?>
+              <p>Tu cuenta necesita renovar la autorización de Mercado Pago.</p>
+              <a class="boton boton-secundario boton-chico" href="<?= escapar($rutaCuentaMp) ?>">Volver a conectar Mercado Pago</a>
             <?php else: ?>
-              <button type="button" class="boton boton-secundario boton-chico" disabled aria-describedby="cuenta-mercadopago-ayuda">Conectar Mercado Pago</button>
-              <p class="campo-ayuda" id="cuenta-mercadopago-ayuda">La conexión estará disponible próximamente.</p>
+              <p>Conectá tu cuenta para recibir los aportes de tus campañas de dinero.</p>
+              <?php if (!empty($rutaCuentaMp)): ?>
+                <a class="boton boton-secundario boton-chico" href="<?= escapar($rutaCuentaMp) ?>" aria-describedby="cuenta-mercadopago-ayuda">Conectar Mercado Pago</a>
+                <p class="campo-ayuda" id="cuenta-mercadopago-ayuda">Continuarás a la vinculación de tu cuenta.</p>
+              <?php else: ?>
+                <button type="button" class="boton boton-secundario boton-chico" disabled aria-describedby="cuenta-mercadopago-ayuda">Conectar Mercado Pago</button>
+                <p class="campo-ayuda" id="cuenta-mercadopago-ayuda">La conexión estará disponible próximamente.</p>
+              <?php endif; ?>
             <?php endif; ?>
           </div>
         </div>

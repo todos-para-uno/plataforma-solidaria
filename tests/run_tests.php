@@ -7,6 +7,7 @@ $pruebas = [
         'SesionInactiva' => ['archivo' => 'seguridad/SesionInactivaTest.php', 'funcion' => 'sesionInactivaTest'],
     ],
     'modelos' => [
+        'MercadoPagoDiagnostico' => ['archivo' => 'modelos/MercadoPagoDiagnosticoTest.php', 'funcion' => 'mercadoPagoDiagnosticoTest'],
         'MercadoPagoSeguridad' => ['archivo' => 'modelos/MercadoPagoSeguridadTest.php', 'funcion' => 'mercadoPagoSeguridadTest'],
         'Baneo' => [
             'archivo' => 'modelos/BaneoTest.php',
@@ -79,6 +80,7 @@ $pruebas = [
     ],
     'controladores' => [
         'MercadoPagoController' => ['archivo' => 'controladores/MercadoPagoControllerTest.php', 'funcion' => 'mercadoPagoControllerTest'],
+        'MercadoPagoPruebaOficial' => ['archivo' => 'controladores/MercadoPagoPruebaOficialTest.php', 'funcion' => 'mercadoPagoPruebaOficialTest'],
         'PerfilImagenController' => ['archivo' => 'controladores/PerfilImagenControllerTest.php', 'funcion' => 'perfilImagenControllerTest'],
         'CrearCampanaImagenes' => ['archivo'=>'controladores/CrearCampanaImagenesTest.php','funcion'=>'crearCampanaImagenesTest'],
         'CrearCampanaController' => [

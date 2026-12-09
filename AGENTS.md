@@ -19,11 +19,13 @@ No volver a pedir el Client ID, el redirect_uri ni los campos del error ya
 registrados para este intento. No confundir los parámetros que el usuario
 ocultó al compartir un enlace con parámetros ausentes en la solicitud real.
 
-El bloqueo observado ocurre en OAuth, antes del callback, no en la creación de
-orders. La coincidencia exacta entre redirect_uri y callback_urls ya fue
-verificada; no demuestra que el autorizador lo acepte. La causa sigue sin
-resolverse. No atribuirla a campos internos, al hosting, a cuentas de prueba o
-a Orders sin evidencia.
+El rechazo OAuth anterior al callback corresponde a pruebas históricas. Leer
+las entradas posteriores del diagnóstico: el 15/11 se logró vincular y crear
+orders con OAuth, pero falló su pago; la demo con credencial directa sí permitió
+pagar. El 24/11 soporte pidió una reproducción nueva con captura del canje. No
+confundir fases ni presentar diferencias de aplicación como una causa resuelta.
+La coincidencia de redirect_uri/callback_urls ya fue verificada; no repetir ese
+control ni atribuir causas al hosting, cuentas o Orders sin evidencia nueva.
 
 Actualizar el diagnóstico con cada prueba nueva, diferenciando observación
 directa, resultado informado por el usuario e hipótesis. No registrar secretos,

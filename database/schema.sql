@@ -222,6 +222,8 @@ CREATE TABLE IF NOT EXISTS mercadopago_pagos (
     id_creador INT NOT NULL,
     mp_receptor VARCHAR(32) NOT NULL,
     produccion BOOLEAN NOT NULL,
+    origen_credencial VARCHAR(16) NOT NULL DEFAULT 'oauth',
+    mp_aplicacion VARCHAR(32) NULL,
     monto DECIMAL(12,2) NOT NULL,
     acreditado DECIMAL(12,2) NOT NULL DEFAULT 0,
     order_id VARCHAR(64) NULL UNIQUE,

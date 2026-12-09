@@ -13,8 +13,9 @@ Respaldar la base e importar **solo lo pendiente**, seleccionando la base correc
 1. `database/migrations/20261031_mercadopago.sql`: cuentas y aportes.
 2. `database/migrations/20261103_mercadopago_autorizacion.sql`: permisos OAuth y estado de reautorización. Ejecutar una sola vez; omitir si ya existen `scope` y `requiere_reautorizar`.
 3. `database/migrations/20261114_mercadopago_simplificar_orders.sql`: crea los estados OAuth y la cola única de Orders; retira únicamente estructuras antiguas de Mercado Pago que no contengan datos.
+4. `database/migrations/20261115_mercadopago_contexto_credencial.sql`: agrega `origen_credencial` y `mp_aplicacion` únicamente a `mercadopago_pagos`. Conserva los registros existentes como OAuth. Requiere ALTER; es repetible.
 
-Si ya se importó `20261114_mercadopago_orders.sql` o la migración histórica de Preferences, aplicar **solo el paso 3**, con el sitio y el worker detenidos durante la actualización. La migración conserva los intentos de aporte y traslada los avisos Orders a la cola única, incluidos los procesados y sus datos de reintento. Si encuentra transacciones, preferencias o avisos Payments antiguos, se detiene antes de modificar las tablas: esos datos requieren una conversión específica y no se descartan. También se detiene si dos colas atribuyen la misma order a receptores distintos. Requiere permisos para crear y ejecutar un procedimiento temporal en la base.
+Si ya se importó `20261114_mercadopago_orders.sql` o la migración histórica de Preferences, aplicar **el paso 3 y después el 4 si falta**, con el sitio y el worker detenidos durante la actualización. La migración de simplificación conserva los intentos de aporte y traslada los avisos Orders a la cola única, incluidos los procesados y sus datos de reintento. Si encuentra transacciones, preferencias o avisos Payments antiguos, se detiene antes de modificar las tablas: esos datos requieren una conversión específica y no se descartan. También se detiene si dos colas atribuyen la misma order a receptores distintos. Requiere permisos para crear y ejecutar un procedimiento temporal en la base.
 
 **Tablas activas: exactamente cuatro.**
 
@@ -37,10 +38,26 @@ Completar `config/mercadopago.local.php` a partir de `config/mercadopago.ejemplo
 - `client_id`, `client_secret`: credenciales de la aplicación existente.
 - `clave_cifrado`: clave privada para cifrar tokens persistentes.
 - `produccion`: mantener `false` durante las pruebas.
+- OAuth para Orders solicita `test_token=false` incluso con `produccion=false`:
+  Orders usa credenciales normales de un usuario de prueba, y rechaza el tipo
+  sandbox generado con `test_token=true` como `invalid_credentials`. El entorno
+  de la plataforma sigue validándose mediante la identidad `test_user`; no se
+  habilitan cuentas reales por cambiar este parámetro. Si una cuenta se vinculó
+  con la solicitud anterior, renovar su conexión para obtener la credencial nueva.
 - `webhook_secret`: firma secreta de Webhooks de esa aplicación.
 - `url_publica`: origen HTTPS que sirve la plataforma, incluyendo su subcarpeta si corresponde.
 
-Se admiten las variables `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_URL_PUBLICA`, `MP_CLAVE_CIFRADO`, `MP_WEBHOOK_SECRET`, `MP_HABILITADO` y `MP_PRODUCCION`. El archivo local tiene prioridad. No se usa un token fijo de la plataforma para cobrar por los creadores.
+Se admiten las variables `MP_CLIENT_ID`, `MP_CLIENT_SECRET`, `MP_URL_PUBLICA`, `MP_CLAVE_CIFRADO`, `MP_WEBHOOK_SECRET`, `MP_HABILITADO` y `MP_PRODUCCION`. El archivo local tiene prioridad. El modo habitual `oauth` cobra mediante la autorización de cada creador.
+
+### Demo con la credencial oficial de prueba (control B)
+
+El modo opcional `prueba_oficial` reproduce el origen de credencial del control B aprobado. Solo admite `produccion=false` y el mismo vendedor de prueba MLA configurado, que debe coincidir con la cuenta vinculada del creador de la campaña. Otros vendedores quedan bloqueados. No resuelve la causa pendiente del fallo OAuth ni habilita cobros reales.
+
+El archivo privado `config/mercadopago.prueba.local.php`, excluido de Git, admite únicamente `modo_cobro`, `prueba_access_cifrado`, `prueba_receptor` y `prueba_application_id`. El token se cifra con la clave existente; no se guarda en texto plano. Ese archivo no puede reemplazar la clave ni activar producción. En un servidor con Apache y usuario `www-data`, puede pertenecer a `root:www-data` con permisos 640; adaptar los permisos al servidor. Los avisos visuales de prueba se retiraron para la presentación académica. El operador debe conservar el uso de cuentas y medios de pago de prueba.
+
+Cada intento conserva el origen y la aplicación esperada. Su creación, consulta, retorno y procesamiento de avisos usan ese contexto persistido; cambiar el modo de nuevos aportes no cambia la credencial de los anteriores. Conservar la configuración cifrada mientras existan órdenes de demostración que deban consultarse. El control B independiente no se incorpora retroactivamente a ninguna campaña.
+
+Antes de desplegar este modo, respaldar archivos y base y aplicar la migración del contexto por intento mediante una cuenta administrativa. La aplicación no necesita permisos ALTER durante su funcionamiento. Conservar la configuración privada y verificar su lectura por el proceso web. El historial interno de instalaciones y controles de soporte se mantiene fuera de esta guía pública.
 
 | Dirección | Uso |
 | --- | --- |
@@ -56,6 +73,8 @@ La prueba independiente en `/prueba-mp/retorno.php` recibió correctamente conse
 - `MercadoPagoServicio`: identifica al creador desde la campaña persistida, valida monto y correo, y crea la order con su token OAuth. Envía una referencia e idempotencia persistentes, importes decimales y retornos en `config.online`.
 - `MercadoPagoRepository`: bloquea el intento y acredita la diferencia respecto del monto ya confirmado. Conserva una donación por order y utiliza una única cola de avisos.
 - `MercadoPagoController`: exige sesión para vincular, CSRF para acciones del navegador y autorización para consultar resultados. Los webhooks usan HMAC y no dependen de cookies.
+
+La respuesta OAuth puede llegar sin `live_mode`, como se observó en la prueba del VPS del 15/11. Si está presente se exige un booleano; su ausencia no determina el entorno. Al vincular, `/users/me` debe confirmar el mismo usuario, país Argentina y la condición de cuenta de prueba correspondiente a la configuración. Al renovar se conserva el entorno previamente verificado, sin una llamada adicional de identidad entre la rotación y el guardado de tokens.
 
 Un reenvío reutiliza la order guardada. Si la llamada falla, el intento conserva la misma clave `X-Idempotency-Key`. La creación del checkout no se contabiliza como una donación confirmada.
 
@@ -119,3 +138,7 @@ La prueba externa requiere una plataforma publicada por HTTPS, migraciones aplic
 - Configurar worker, copias de seguridad, monitoreo y reconciliación periódica antes de habilitar producción.
 - El historial conserva el monto original del aporte y su estado; el progreso usa el monto neto confirmado después de reembolsos.
 - Los validadores antiguos del plugin que presuponen Preferences no certifican Checkout Pro con Orders. La verificación de esta implementación sigue la documentación oficial actual y sus pruebas de contrato.
+
+## 9. Registro temporal para soporte
+
+Ver [diagnóstico seguro](docs/mercadopago/diagnostico-seguro.md). El registro HTTP viene apagado, solo admite pruebas y queda fuera de `public_php/`. Separa canjes de renovaciones y correlaciona órdenes mediante referencias HMAC, sin almacenar credenciales. La activación temporal puede usar OAuth sin editar la credencial cifrada de la demo; al retirar el archivo privado se recupera el modo anterior. No hay migraciones de BD. Las exportaciones contienen metadatos operativos y deben mantenerse privadas.

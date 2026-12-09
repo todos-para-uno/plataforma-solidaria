@@ -31,16 +31,17 @@ function mercadoPagoControllerTest(PDO $pdo): void
         $repo = new MercadoPagoRepository($pdo);
         $llamadas = []; $fallar = false; $estado = 'created'; $detalle = 'created'; $version = 1; $ref = null;
         $orderId = 'ORDTSTPRUEBA123'; $receptor = '123456789'; $identidadReal = false; $manipular = null;
+        $sitioIdentidad = 'MLA'; $idIdentidad = null;
         $respuestaOAuth = ['access_token' => 'token-vendedor-ficticio', 'refresh_token' => 'refresh-ficticio', 'expires_in' => 3600, 'live_mode' => true, 'token_type' => 'bearer', 'scope' => 'read write offline_access'];
         $errorOAuth = null; $errorOrder = null; $fallarIdentidad = false;
-        $cliente = new MercadoPagoCliente(static function ($metodo, $ruta, $datos, $token, $clave) use (&$llamadas, &$fallar, &$estado, &$detalle, &$version, &$ref, &$receptor, &$identidadReal, &$manipular, &$orderId, &$respuestaOAuth, &$errorOAuth, &$errorOrder, &$fallarIdentidad): array {
+        $cliente = new MercadoPagoCliente(static function ($metodo, $ruta, $datos, $token, $clave) use (&$llamadas, &$fallar, &$estado, &$detalle, &$version, &$ref, &$receptor, &$identidadReal, &$manipular, &$orderId, &$respuestaOAuth, &$errorOAuth, &$errorOrder, &$fallarIdentidad, &$sitioIdentidad, &$idIdentidad): array {
             $llamadas[] = compact('metodo', 'ruta', 'datos', 'token', 'clave');
             if ($ruta === '/oauth/token') {
                 if ($errorOAuth !== null) throw $errorOAuth;
                 return $respuestaOAuth + ['user_id' => $receptor];
             }
             if ($ruta === '/users/me' && $fallarIdentidad) throw new RuntimeException('Identidad no disponible.');
-            if ($ruta === '/users/me') return ['id' => $receptor, 'site_id' => 'MLA', 'tags' => $identidadReal ? [] : ['test_user']];
+            if ($ruta === '/users/me') return ['id' => $idIdentidad ?? $receptor, 'site_id' => $sitioIdentidad, 'tags' => $identidadReal ? [] : ['test_user']];
             if ($errorOrder !== null) throw $errorOrder;
             if ($fallar) throw new RuntimeException('Error de transporte simulado.');
             $respuesta = ['id' => $orderId, 'checkout_url' => 'https://www.mercadopago.com.ar/checkout/v1/redirect?order_id=' . $orderId,
@@ -52,6 +53,11 @@ function mercadoPagoControllerTest(PDO $pdo): void
         });
         $servicio = new MercadoPagoServicio($repo, $cliente, $config);
         $control = new MercadoPagoController($repo, $servicio, $config, new BaneoRepository($pdo));
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_SESSION['mercadopago_estado'] = $repo->estadoVinculacion($creadorId, false);
+        $htmlCuenta = $capturar(static fn () => $control->atender('mercadopago', $creador));
+        TestUtils::comprobar($_SESSION['mercadopago_estado'] === 'sin_vincular' && str_contains($htmlCuenta, '>Conectar Mercado Pago</a>')
+            && !str_contains($htmlCuenta, 'Tu cuenta ya está vinculada a Mercado Pago.'), 'Mi cuenta ofrece conectar solo cuando todavía no tiene una vinculación.');
         $url = $servicio->iniciarOAuth($creadorId, 'crear_campana');
         parse_str(parse_url($url, PHP_URL_QUERY), $parametros);
         TestUtils::comprobar($parametros['redirect_uri'] === 'https://ejemplo.test/mercadopago-retorno.php'
@@ -61,16 +67,37 @@ function mercadoPagoControllerTest(PDO $pdo): void
         $assertThrows(static fn () => $servicio->terminarOAuth($donanteId, ['state' => $parametros['state'], 'code' => 'x']), 'No vincula la autorización a otro usuario.');
         $_SESSION['mp_oauth']['creado'] = time() - 601;
         $assertThrows(static fn () => $servicio->terminarOAuth($creadorId, ['state' => $parametros['state'], 'code' => 'x']), 'Rechaza una autorización vencida.');
+        // Respuesta observada en el VPS: live_mode ausente. La identidad remota
+        // sigue siendo obligatoria y debe coincidir en usuario, país y entorno.
+        unset($respuestaOAuth['live_mode']);
         $servicio->iniciarOAuth($creadorId, 'crear_campana'); $state = $_SESSION['mp_oauth']['state'];
         $identidadReal = true;
         $assertThrows(static fn () => $servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']), 'El entorno de pruebas rechaza cuentas reales.');
         $identidadReal = false;
+        $sitioIdentidad = 'MLB';
         $servicio->iniciarOAuth($creadorId, 'crear_campana'); $state = $_SESSION['mp_oauth']['state'];
-        TestUtils::comprobar($servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']) === 'crear_campana', 'Completa la vinculación y conserva un destino interno.');
+        $assertThrows(static fn () => $servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']), 'Sin live_mode también rechaza una cuenta de otro país.');
+        $sitioIdentidad = 'MLA'; $idIdentidad = '999999';
+        $servicio->iniciarOAuth($creadorId, 'crear_campana'); $state = $_SESSION['mp_oauth']['state'];
+        $assertThrows(static fn () => $servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']), 'Sin live_mode también rechaza una identidad distinta de user_id.');
+        $idIdentidad = null; $fallarIdentidad = true;
+        $servicio->iniciarOAuth($creadorId, 'crear_campana'); $state = $_SESSION['mp_oauth']['state'];
+        $assertThrows(static fn () => $servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']), 'Sin live_mode no permite vincular si falla la consulta de identidad.');
+        $fallarIdentidad = false;
+        TestUtils::comprobar($repo->cuenta($creadorId) === null, 'Los rechazos de identidad sin live_mode no guardan autorizaciones.');
+        $servicio->iniciarOAuth($creadorId, 'crear_campana'); $state = $_SESSION['mp_oauth']['state'];
+        TestUtils::comprobar($servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']) === 'crear_campana' && !(bool) $repo->cuenta($creadorId)['produccion'], 'Sin live_mode vincula una cuenta de prueba verificada y conserva un destino interno.');
+        $respuestaOAuth['live_mode'] = true;
+        $_SESSION['mercadopago_estado'] = $repo->estadoVinculacion($creadorId, false);
+        $htmlCuenta = $capturar(static fn () => $control->atender('mercadopago', $creador));
+        TestUtils::comprobar($_SESSION['mercadopago_estado'] === 'vinculada' && str_contains($htmlCuenta, 'Tu cuenta ya está vinculada a Mercado Pago.')
+            && str_contains($htmlCuenta, '>Ver conexión</a>') && !str_contains($htmlCuenta, '>Conectar Mercado Pago</a>'), 'Mi cuenta confirma la vinculación y reemplaza el enlace de conectar por Ver conexión.');
+        TestUtils::comprobar($repo->estadoVinculacion($donanteId, false) === 'sin_vincular'
+            && $repo->estadoVinculacion($creadorId, true) === 'sin_vincular', 'El estado de conexión corresponde solo al usuario y entorno consultados.');
         $intercambios = array_values(array_filter($llamadas, static fn ($l) => $l['ruta'] === '/oauth/token' && ($l['datos']['grant_type'] ?? '') === 'authorization_code'));
         $intercambio = $intercambios[array_key_last($intercambios)]['datos'];
-        TestUtils::comprobar($intercambio['test_token'] === true && $intercambio['redirect_uri'] === $parametros['redirect_uri']
-            && isset($intercambio['code_verifier']), 'El intercambio solicita un token de prueba y conserva el retorno y PKCE.');
+        TestUtils::comprobar($intercambio['test_token'] === false && $intercambio['redirect_uri'] === $parametros['redirect_uri']
+            && isset($intercambio['code_verifier']) && !(bool) $repo->cuenta($creadorId)['produccion'], 'Orders solicita una credencial normal de la cuenta de prueba verificada, conservando retorno, PKCE y entorno de prueba.');
         $assertThrows(static fn () => $servicio->terminarOAuth($creadorId, ['state' => $state, 'code' => 'x']), 'No permite reutilizar el callback OAuth.');
         TestUtils::comprobar(!str_contains($repo->cuenta($creadorId)['access_cifrado'], 'token-vendedor') && $servicio->token($creadorId) === 'token-vendedor-ficticio', 'Guarda la autorización cifrada y la recupera en backend.');
         $cuentaOriginal = $repo->cuenta($creadorId);
@@ -108,10 +135,16 @@ function mercadoPagoControllerTest(PDO $pdo): void
         $manipular = null;
         $servicio->sincronizar($ref);
         TestUtils::comprobar($repo->pago($ref)['acreditado'] === '0.00', 'Una order creada no es una donación acreditada.');
+        foreach (['created', 'processing', 'failed', 'canceled', 'expired'] as $intentoEstado) {
+            $pdo->prepare('UPDATE mercadopago_pagos SET estado=? WHERE referencia=?')->execute([$intentoEstado, $ref]);
+            TestUtils::comprobar($repo->historial($donanteId) === [], 'El historial excluye intentos sin acreditar: ' . $intentoEstado);
+        }
+        TestUtils::comprobar($repo->pago($ref) !== null, 'Ocultar intentos no elimina los registros necesarios para sincronizar.');
         $estado = 'processed'; $detalle = 'accredited'; $version = 2;
         $servicio->sincronizar($ref); $servicio->sincronizar($ref);
         $q = $pdo->prepare('SELECT logrado FROM camp WHERE id=?'); $q->execute([$f['mesa']]);
         TestUtils::comprobar($q->fetchColumn() === '1000.01' && $repo->pago($ref)['id_donacion'] !== null, 'Acredita una sola vez y actualiza el progreso en la misma transacción.');
+        TestUtils::comprobar(count($repo->historial($donanteId)) === 1, 'El aporte acreditado aparece una sola vez en el historial.');
         $_SERVER['REQUEST_METHOD']='GET'; $_GET=['referencia'=>$ref];
         $html=$capturar(static fn () => $control->atender('pago_resultado',$donante));
         TestUtils::comprobar(str_contains($html,$telefonoPrueba),'El donante confirmado puede ver el contacto del creador.');
@@ -235,19 +268,21 @@ function mercadoPagoControllerTest(PDO $pdo): void
         };
         $respuestaValida = $respuestaOAuth;
         $cuentaAntes = $repo->cuenta($creadorId);
-        foreach ([['scope', 'read write'], ['scope', 'read offline_access'], ['scope', 'write offline_access'], ['scope', null], ['token_type', 'mac'], ['token_type', null]] as [$campo, $valor]) {
+        foreach ([['scope', 'read write'], ['scope', 'read offline_access'], ['scope', 'write offline_access'], ['scope', null], ['token_type', 'mac'], ['token_type', null], ['live_mode', null], ['live_mode', 'false'], ['live_mode', 0]] as [$campo, $valor]) {
             $respuestaOAuth = array_replace($respuestaValida, [$campo => $valor]);
             $assertThrows($reconectar, 'Rechaza autorización sin tipo Bearer o permisos necesarios.');
             TestUtils::comprobar($repo->cuenta($creadorId)['access_cifrado'] === $cuentaAntes['access_cifrado'], 'Un consentimiento incompleto no reemplaza la cuenta existente.');
         }
         $respuestaOAuth = array_replace($respuestaValida, ['access_token' => 'token-renovado', 'refresh_token' => 'refresh-renovado']);
+        unset($respuestaOAuth['live_mode']);
         $pdo->prepare('UPDATE mercadopago_cuentas SET vence_en=0 WHERE id_usuario=?')->execute([$creadorId]);
         $fallarIdentidad = true;
         $antes = count($llamadas);
-        TestUtils::comprobar($servicio->token($creadorId) === 'token-renovado', 'La renovación funciona aunque users/me no esté disponible.');
+        TestUtils::comprobar($servicio->token($creadorId) === 'token-renovado' && !(bool) $repo->cuenta($creadorId)['produccion'], 'La renovación sin live_mode conserva el entorno verificado aunque users/me no esté disponible.');
         $seguridad = new MercadoPagoSeguridad($config['clave_cifrado']);
         $renovada = $repo->cuenta($creadorId);
         TestUtils::comprobar(count($llamadas) === $antes + 1
+            && $llamadas[array_key_last($llamadas)]['datos']['test_token'] === false
             && $seguridad->descifrar($renovada['refresh_cifrado']) === 'refresh-renovado'
             && $renovada['scope'] === 'read write offline_access', 'Guarda ambos tokens nuevos y los permisos sin una segunda llamada de red.');
         $fallarIdentidad = false;
@@ -267,6 +302,11 @@ function mercadoPagoControllerTest(PDO $pdo): void
             $_SERVER['REQUEST_METHOD'] = 'GET';
             $html = $capturar(static fn () => $control->atender('mercadopago', $creador));
             TestUtils::comprobar(str_contains($html, 'Volvé a conectar Mercado Pago') && !str_contains($html, '<h2>Mercado Pago conectado</h2>'), 'La pantalla distingue una autorización que necesita reconexión.');
+            $_SESSION['mercadopago_estado'] = $repo->estadoVinculacion($creadorId, false);
+            $htmlCuenta = $capturar(static fn () => $control->atender('mercadopago', $creador));
+            TestUtils::comprobar($_SESSION['mercadopago_estado'] === 'reautorizar'
+                && str_contains($htmlCuenta, 'Tu cuenta necesita renovar la autorización de Mercado Pago.')
+                && !str_contains($htmlCuenta, 'Tu cuenta ya está vinculada a Mercado Pago.'), 'Mi cuenta pide renovar una autorización revocada sin mostrarla como vinculada.');
             $errorOAuth = null;
             $reconectar();
             TestUtils::comprobar(!$repo->cuenta($creadorId)['requiere_reautorizar'], 'Reautorizar la misma cuenta recupera su estado operativo.');
@@ -280,6 +320,10 @@ function mercadoPagoControllerTest(PDO $pdo): void
             $respuestaOAuth = $respuestaValida;
             $reconectar();
         }
+        $errorOrder = new MercadoPagoErrorApi(401, 'invalid_credentials');
+        $refCredencial = MercadoPagoSeguridad::uuid();
+        $assertThrows(static fn () => $servicio->crearPago($donanteId, $donante->getEmail(), $f['mesa'], '10.00', $refCredencial), 'Orders rechaza un tipo de credencial incompatible sin simular una autorización revocada.');
+        TestUtils::comprobar(!$repo->cuenta($creadorId)['requiere_reautorizar'] && $repo->pago($refCredencial)['acreditado'] === '0.00', 'invalid_credentials no marca la cuenta como revocada ni acredita el aporte.');
         foreach ([403, 429, 500, 401] as $estadoHttp) {
             $errorOrder = new MercadoPagoErrorApi($estadoHttp);
             $refError = MercadoPagoSeguridad::uuid();

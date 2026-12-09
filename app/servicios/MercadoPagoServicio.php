@@ -6,9 +6,15 @@ require_once __DIR__ . '/../repositorios/BaneoRepository.php';
 final class MercadoPagoServicio
 {
     private MercadoPagoSeguridad $seguridad;
+    private bool $pruebaVerificada = false;
     public function __construct(private MercadoPagoRepository $repositorio, private MercadoPagoCliente $cliente, private array $config)
     {
         $this->seguridad = new MercadoPagoSeguridad($config['clave_cifrado']);
+        if (($config['diagnostico_http'] ?? false) === true) {
+            if (($config['produccion'] ?? true) !== false) throw new RuntimeException('El diagnóstico de soporte solo se habilita en pruebas.');
+            $this->cliente->activarDiagnostico(new MercadoPagoDiagnostico(__DIR__ . '/../../.diagnosticos/mercadopago',
+                $config['clave_cifrado'], (string) ($config['client_id'] ?? ''), (string) ($config['client_secret'] ?? '')));
+        }
     }
 
     public function verificarConfiguracion(): void
@@ -26,6 +32,65 @@ final class MercadoPagoServicio
             throw new RuntimeException('La URL pública de Mercado Pago debe usar HTTPS y no contener parámetros.');
         }
         $this->seguridad->cifrar('comprobar');
+        $modo = $this->config['modo_cobro'] ?? 'oauth';
+        if (!in_array($modo, ['oauth', 'prueba_oficial'], true)) throw new RuntimeException('El modo de cobro no es válido.');
+        if ($modo === 'prueba_oficial') $this->credencialPrueba();
+    }
+
+    /** Credencial fija únicamente para la demo; nunca habilita cobros reales. */
+    private function credencialPrueba(): string
+    {
+        if ($this->config['produccion']) throw new RuntimeException('La credencial de demostración solo puede usarse en pruebas.');
+        foreach (['prueba_receptor', 'prueba_application_id'] as $campo) {
+            if (!is_string($this->config[$campo] ?? null) || !preg_match('/^[0-9]{1,32}$/D', $this->config[$campo])) {
+                throw new RuntimeException('Falta configurar la cuenta de demostración.');
+            }
+        }
+        if (!is_string($this->config['prueba_access_cifrado'] ?? null) || $this->config['prueba_access_cifrado'] === '') {
+            throw new RuntimeException('Falta configurar la credencial de demostración.');
+        }
+        $token = $this->seguridad->descifrar($this->config['prueba_access_cifrado']);
+        if ($token === '' || preg_match('/[\r\n]/', $token)) throw new RuntimeException('La credencial de demostración no es válida.');
+        return $token;
+    }
+
+    private function verificarVendedorPrueba(): void
+    {
+        if ($this->pruebaVerificada) return;
+        $identidad = $this->cliente->solicitar('GET', '/users/me', null, $this->credencialPrueba());
+        if ((string) ($identidad['id'] ?? '') !== $this->config['prueba_receptor'] || ($identidad['site_id'] ?? '') !== 'MLA'
+            || !is_array($identidad['tags'] ?? null) || !in_array('test_user', $identidad['tags'], true)) {
+            throw new RuntimeException('La cuenta de demostración debe ser la cuenta vendedora de prueba de Argentina configurada.');
+        }
+        $this->pruebaVerificada = true;
+    }
+
+    private function tokenDelPago(array $pago): string
+    {
+        $origen = $pago['origen_credencial'] ?? 'oauth';
+        if ($origen === 'prueba_oficial') {
+            $token = $this->credencialPrueba();
+            if ((bool) $pago['produccion'] || $pago['mp_receptor'] !== $this->config['prueba_receptor']
+                || $pago['mp_aplicacion'] !== $this->config['prueba_application_id']) {
+                throw new RuntimeException('La credencial de demostración no corresponde a este aporte.');
+            }
+            return $token;
+        }
+        if ($origen !== 'oauth') throw new RuntimeException('El aporte no tiene un origen de credencial válido.');
+        return $this->token((int) $pago['id_creador'], $pago['mp_receptor']);
+    }
+
+    private function conCredencialDelPago(array $pago, string $token, Closure $operacion): mixed
+    {
+        if (($pago['origen_credencial'] ?? 'oauth') === 'oauth') {
+            return $this->conAutorizacion((int) $pago['id_creador'], $token, $operacion);
+        }
+        try { return $operacion(); }
+        catch (MercadoPagoErrorApi $e) {
+            // Un fallo de la credencial fija no revoca ni renueva el OAuth del creador.
+            if ($e->estadoHttp === 401) throw new RuntimeException('La credencial de la demo necesita revisarse.');
+            throw $e;
+        }
     }
 
     public function url(string $ruta, array $parametros = []): string
@@ -72,7 +137,9 @@ final class MercadoPagoServicio
             'client_id' => $this->config['client_id'], 'client_secret' => $this->config['client_secret'],
             'grant_type' => 'authorization_code', 'code' => $query['code'],
             'redirect_uri' => $this->url('mp_retorno'), 'code_verifier' => $this->seguridad->descifrar($estado['verifier_cifrado']),
-            'test_token' => !$this->config['produccion'],
+            // Orders usa credenciales normales de usuarios de prueba. El entorno
+            // se verifica por /users/me; test_token=true genera otro tipo de token.
+            'test_token' => false,
         ]);
         $this->repositorio->transaccion(function () use ($usuario, $datos): void {
             $cuenta = $this->repositorio->cuenta($usuario, true);
@@ -83,8 +150,13 @@ final class MercadoPagoServicio
 
     private function guardarAutorizacion(int $usuario, array $datos, ?array $anterior, bool $renovacion = false): void
     {
-        foreach (['access_token', 'refresh_token', 'user_id', 'expires_in', 'live_mode'] as $campo) {
-            if (!array_key_exists($campo, $datos)) throw new RuntimeException('La autorización de Mercado Pago llegó incompleta.');
+        $faltantes = [];
+        foreach (['access_token', 'refresh_token', 'user_id', 'expires_in'] as $campo) {
+            if (!array_key_exists($campo, $datos)) $faltantes[] = $campo;
+        }
+        if ($faltantes !== []) {
+            // Solo nombres de una lista fija: nunca incluir valores ni claves del proveedor.
+            throw new RuntimeException('La autorización de Mercado Pago llegó incompleta. Campos ausentes: ' . implode(', ', $faltantes) . '.');
         }
         $scopes = is_string($datos['scope'] ?? null) ? preg_split('/\s+/', trim($datos['scope'])) : [];
         // Split 1:1 documenta "offline_access payments write"; otras respuestas usan read.
@@ -96,11 +168,13 @@ final class MercadoPagoServicio
         if (!is_string($datos['access_token']) || $datos['access_token'] === '' || preg_match('/[\r\n]/', $datos['access_token'])
             || !is_string($datos['refresh_token']) || $datos['refresh_token'] === ''
             || !ctype_digit((string) $datos['user_id']) || strlen((string) $datos['user_id']) > 32
-            || !is_bool($datos['live_mode'])
+            || (array_key_exists('live_mode', $datos) && !is_bool($datos['live_mode']))
             || !is_int($datos['expires_in']) || $datos['expires_in'] < 1) {
             throw new RuntimeException('La cuenta o el entorno autorizado no coincide con la configuración.');
         }
-        // El prefijo APP_USR y live_mode no identifican por sí solos a un usuario de prueba.
+        // live_mode puede omitirse: no inferir el entorno desde su ausencia ni
+        // desde el prefijo del token. Al vincular se comprueba la identidad remota;
+        // al renovar se conserva el entorno de la identidad previamente verificada.
         if ($renovacion) {
             // La identidad ya se comprobó al vincular. No agregar llamadas de red entre
             // la rotación remota y el guardado de ambos tokens.
@@ -115,7 +189,16 @@ final class MercadoPagoServicio
             }
         }
         if ($anterior !== null && ($anterior['mp_usuario'] !== (string) $datos['user_id'] || (bool) $anterior['produccion'] !== $produccion)) {
-            throw new InvalidArgumentException('Este usuario ya tiene vinculada otra cuenta o entorno. No se reemplazó su autorización.');
+            $mensaje = 'Este usuario ya tiene vinculada otra cuenta o entorno. No se reemplazó su autorización.';
+            // Mostrar solo un alias de prueba con formato conocido, ya validado
+            // por /users/me. Nunca incluir IDs, tokens ni la respuesta completa.
+            if (!$renovacion && !$produccion && is_string($identidad['nickname'] ?? null)
+                && preg_match('/^TESTUSER[0-9]{1,40}$/D', $identidad['nickname'])) {
+                $mensaje .= ' Cuenta de prueba recibida en este intento: ' . $identidad['nickname'] . '.';
+            }
+            $mensaje .= $anterior['mp_usuario'] !== (string) $datos['user_id']
+                ? ' Diferencia detectada: cuenta.' : ' Diferencia detectada: entorno.';
+            throw new InvalidArgumentException($mensaje);
         }
         $this->repositorio->guardarCuenta($usuario, [
             'mp_usuario' => (string) $datos['user_id'], 'produccion' => $produccion,
@@ -141,6 +224,7 @@ final class MercadoPagoServicio
                     $datos = $this->cliente->solicitar('POST', '/oauth/token', [
                         'client_id' => $this->config['client_id'], 'client_secret' => $this->config['client_secret'],
                         'grant_type' => 'refresh_token', 'refresh_token' => $this->seguridad->descifrar($cuenta['refresh_cifrado']),
+                        'test_token' => false,
                     ]);
                     $this->guardarAutorizacion($usuario, $datos, $cuenta, true);
                 } catch (MercadoPagoErrorApi $e) {
@@ -199,20 +283,32 @@ final class MercadoPagoServicio
         if ($cuenta === null || (bool) $cuenta['produccion'] !== $this->config['produccion']) {
             throw new RuntimeException('El creador todavía no conectó su cuenta para recibir donaciones.');
         }
-        $this->repositorio->crearIntento($referencia, $usuario, $campana, $cuenta, $monto, $mail, $invitadoHash);
+        $origen = $this->config['modo_cobro'] ?? 'oauth';
+        $aplicacion = $this->config['client_id'];
+        if ($origen === 'prueba_oficial') {
+            if ($cuenta['mp_usuario'] !== $this->config['prueba_receptor']) {
+                throw new RuntimeException('Esta campaña no usa la cuenta vendedora habilitada para la demo de pagos.');
+            }
+            $this->verificarVendedorPrueba();
+            $aplicacion = $this->config['prueba_application_id'];
+        }
+        $pago = $this->repositorio->crearIntento($referencia, $usuario, $campana, $cuenta, $monto, $mail, $invitadoHash, $origen, $aplicacion);
         // El intento se persiste ANTES de llamar a la API. Un error/timeout conserva la clave de reintento.
         // Confirmar la renovación en su propia transacción antes de intentar el cobro.
-        $token = $this->token((int) $campana['owner_id'], $cuenta['mp_usuario']);
-        return $this->conAutorizacion((int) $campana['owner_id'], $token, fn () => $this->repositorio->transaccion(function () use ($referencia, $mail, $campana, $token): string {
+        $token = $this->tokenDelPago($pago);
+        return $this->conCredencialDelPago($pago, $token, fn () => $this->repositorio->transaccion(function () use ($referencia, $mail, $campana, $token): string {
             $pago = $this->repositorio->pago($referencia, true);
             if ($pago['order_id'] !== null) return $pago['checkout_url'];
             $retorno = $this->url('pago_resultado', ['referencia' => $referencia]);
-            $order = $this->cliente->solicitar('POST', '/v1/orders', [
+            $payload = [
                 'type' => 'online', 'processing_mode' => 'manual', 'total_amount' => $pago['monto'],
-                'external_reference' => $referencia, 'payer' => ['email' => $pago['correo_donante']],
+                'capture_mode' => 'automatic_async', 'external_reference' => $referencia,
                 'items' => [['title' => 'Aporte a ' . $campana['nombre'], 'unit_price' => $pago['monto'], 'quantity' => 1]],
                 'config' => ['online' => ['success_url' => $retorno, 'failure_url' => $retorno, 'pending_url' => $retorno, 'auto_return' => 'all']],
-            ], $token, $referencia);
+            ];
+            // En la demo, como en el control B, el checkout pide los datos del pagador.
+            if ($pago['origen_credencial'] === 'oauth') $payload['payer'] = ['email' => $pago['correo_donante']];
+            $order = $this->cliente->solicitar('POST', '/v1/orders', $payload, $token, $referencia);
             $id = $order['id'] ?? null;
             $url = $order['checkout_url'] ?? null;
             if (!is_string($id) || !preg_match('/^ORD[A-Z0-9]{1,60}$/D', $id) || !self::checkoutValido($url)) {
@@ -229,7 +325,7 @@ final class MercadoPagoServicio
         if (($order['id'] ?? null) !== $id || ($order['external_reference'] ?? null) !== $pago['referencia']
             || (string) ($order['user_id'] ?? '') !== $pago['mp_receptor'] || ($order['currency'] ?? null) !== 'ARS'
             || ($order['type'] ?? null) !== 'online' || ($order['processing_mode'] ?? null) !== 'manual' || self::centavosApi($order['total_amount'] ?? null) !== MercadoPagoSeguridad::centavos($pago['monto'])
-            || (isset($order['integration_data']['application_id']) && (string) $order['integration_data']['application_id'] !== $this->config['client_id'])
+            || (isset($order['integration_data']['application_id']) && (string) $order['integration_data']['application_id'] !== ($pago['mp_aplicacion'] ?? $this->config['client_id']))
             || (bool) $pago['produccion'] !== $this->config['produccion']) {
             throw new RuntimeException('La operación no coincide con el aporte registrado. No se acreditó.');
         }
@@ -240,8 +336,8 @@ final class MercadoPagoServicio
         $this->verificarConfiguracion();
         $actual = $this->repositorio->pago($referencia);
         if ($actual === null || $actual['order_id'] === null) return;
-        $token = $this->token((int) $actual['id_creador'], $actual['mp_receptor']);
-        $this->conAutorizacion((int) $actual['id_creador'], $token, fn () => $this->repositorio->transaccion(function () use ($referencia, $token): void {
+        $token = $this->tokenDelPago($actual);
+        $this->conCredencialDelPago($actual, $token, fn () => $this->repositorio->transaccion(function () use ($referencia, $token): void {
             $pago = $this->repositorio->pago($referencia, true);
             if ($pago === null || $pago['order_id'] === null) return;
             // Consultar DESPUÉS de bloquear evita aplicar dos snapshots en orden inverso.

@@ -10,4 +10,12 @@ return [
     'clave_cifrado' => '',
     'webhook_secret' => '',
     'produccion' => false,
+    // Registro HTTP privado opcional, solo para pruebas. Ver MERCADOPAGO.md.
+    'diagnostico_http' => false,
+    // oauth es el recorrido habitual. prueba_oficial es una demo con un vendedor
+    // fijo de prueba, token cifrado y contexto propio; se bloquea en producción.
+    'modo_cobro' => 'oauth',
+    'prueba_access_cifrado' => '',
+    'prueba_receptor' => '',
+    'prueba_application_id' => '',
 ];

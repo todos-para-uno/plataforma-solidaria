@@ -26,6 +26,16 @@ function crearCampanaControllerTest(PDO $pdo): void
         $_SERVER['REQUEST_METHOD']='GET'; $_POST=[];
         [$codigo]=$render(null); TestUtils::comprobar($codigo===303,'Crear campaña requiere sesión');
         [$codigo,$html]=$render($usuario);
+        foreach (['sin_vincular', 'vinculada', 'reautorizar'] as $estadoMp) {
+            $_SESSION['mercadopago_estado'] = $estadoMp;
+            [$codigoEstado, $htmlEstado] = $render($usuario);
+            $ayuda = 'La conexión se abre aparte para conservar lo que completes en este formulario.';
+            TestUtils::comprobar($codigoEstado === 200
+                && str_contains($htmlEstado, 'Para recibir dinero por Mercado Pago, conectá tu cuenta.') === ($estadoMp === 'sin_vincular')
+                && str_contains($htmlEstado, 'Para volver a recibir dinero por Mercado Pago, renová la autorización de tu cuenta.') === ($estadoMp === 'reautorizar')
+                && str_contains($htmlEstado, $ayuda) === ($estadoMp !== 'vinculada'), 'Crear campaña muestra el aviso de conexión solo cuando corresponde: ' . $estadoMp);
+        }
+        unset($_SESSION['mercadopago_estado']);
         preg_match('/name="clave" value="([a-f0-9]{64})"/',$html,$m);
         TestUtils::comprobar($codigo===200 && isset($m[1]) && str_contains($html,'Agregar otro insumo') && str_contains($html,'insumos[0][cantidad]'),'Formulario real con filas de insumos y cantidades');
         $originales = (int)$pdo->query('SELECT COUNT(*) FROM camp')->fetchColumn();

@@ -6,7 +6,6 @@ require __DIR__ . '/parciales/cabecera.php';
 <section class="seccion"><div class="contenedor">
     <div class="seccion-encabezado"><h1>Sumá tu aporte</h1><p class="bajada"><?= escapar($campana['nombre']) ?></p></div>
     <?php if ($error): ?><div class="alerta alerta-error" role="alert"><?= escapar($error) ?></div><?php endif; ?>
-    <?php if (!$config['produccion']): ?><p class="alerta alerta-aviso">Estás en el entorno de pruebas. Usá los medios de pago de prueba de Mercado Pago.</p><?php endif; ?>
     <form class="tarjeta" action="<?= escapar($rutas['donar'] . '&id=' . $campana['id']) ?>" method="post">
         <input type="hidden" name="csrf_token" value="<?= escapar($csrfToken) ?>">
         <input type="hidden" name="referencia" value="<?= escapar($referencia) ?>">

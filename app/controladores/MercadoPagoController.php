@@ -200,7 +200,9 @@ final class MercadoPagoController
                 || !preg_match('/^[0-9]{1,32}$/D', (string) $evento['user_id'])) {
                 http_response_code(400); echo '{"recibido":false}'; return;
             }
-            if ((isset($evento['application_id']) && (string) $evento['application_id'] !== $this->config['client_id'])
+            $pagoNotificado = $this->repositorio->pagoPorOrder($id);
+            $aplicacionEsperada = $pagoNotificado['mp_aplicacion'] ?? $this->config['client_id'];
+            if ((isset($evento['application_id']) && (string) $evento['application_id'] !== $aplicacionEsperada)
                 || (isset($evento['live_mode']) && $evento['live_mode'] !== $this->config['produccion'])) {
                 http_response_code(400); echo '{"recibido":false}'; return;
             }

@@ -123,6 +123,8 @@ if (SesionInactiva::comprobar()) {
 }
 $csrfToken = Csrf::generar();
 $usuarioActual = null;
+// Renovar el estado en cada petición; nunca reutilizarlo para otra cuenta.
+unset($_SESSION['mercadopago_estado']);
 
 if (isset($_SESSION['usuario_id']) || in_array($ruta, ['ingresar', 'salir', 'reactivar'], true)) {
     require_once __DIR__ . '/../config/conexion.php';
@@ -155,6 +157,13 @@ if (isset($_SESSION['usuario_id']) || in_array($ruta, ['ingresar', 'salir', 'rea
             require_once __DIR__ . '/../app/repositorios/ConfianzaRepository.php';
             $_SESSION['nivel_confianza'] = (new ConfianzaRepository(conectarBd()))->actualizar($usuario->getId());
             $usuario = $usuarios->findById($usuario->getId());
+            require_once __DIR__ . '/../config/mercadopago.php';
+            $configCuentaMp = configuracionMercadoPago();
+            if ($configCuentaMp['habilitado']) {
+                require_once __DIR__ . '/../app/repositorios/MercadoPagoRepository.php';
+                $_SESSION['mercadopago_estado'] = (new MercadoPagoRepository(conectarBd()))
+                    ->estadoVinculacion($usuario->getId(), $configCuentaMp['produccion']);
+            }
             $usuarioActual = [
                 'nombre' => $usuario->getNombre(),
                 'apellido' => $usuario->getApellido(),

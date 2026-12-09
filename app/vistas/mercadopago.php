@@ -24,7 +24,6 @@ require __DIR__ . '/parciales/cabecera.php';
             <p>La vinculación de cuentas está pausada mientras preparamos la demo.</p>
             <button class="boton" type="button" disabled>Conexión pausada en esta demo</button>
         <?php elseif ($configurada): ?>
-            <?php if (!$config['produccion']): ?><p class="alerta alerta-aviso">Entorno de pruebas: conectá una cuenta de prueba.</p><?php endif; ?>
             <form action="<?= escapar($rutas['mp_conectar']) ?>" method="post">
                 <input type="hidden" name="csrf_token" value="<?= escapar($csrfToken) ?>">
                 <?php require_once __DIR__ . '/../servicios/ReglasPrivacidad.php'; ?>
