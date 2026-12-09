@@ -31,13 +31,10 @@ function campTest(): void
         'La campaña de insumos se crea con ubicación y sin CBU.'
     );
 
-    $rechazado = false;
-    try {
-        new Camp(53, 'Campaña de Lola', true, 53);
-    } catch (InvalidArgumentException) {
-        $rechazado = true;
-    }
-    campComprobar($rechazado, 'Una campaña monetaria exige CBU.');
+    $sinCbu = new Camp(53, 'Campaña de Lola', true, 53);
+    campComprobar($sinCbu->getCbu() === null, 'Una campaña monetaria admite CBU opcional.');
+    $sinCbu->setCbu('   ');
+    campComprobar($sinCbu->getCbu() === null, 'Un CBU vacío se normaliza a null.');
 
     $rechazado = false;
     try {

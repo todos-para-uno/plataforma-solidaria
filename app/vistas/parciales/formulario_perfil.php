@@ -2,6 +2,9 @@
 // Compartido por la página de perfil y el modal. El guardado funciona sin JavaScript.
 $idFormularioPerfil = $idFormularioPerfil ?? 'perfil';
 $formularioOculto = $formularioOculto ?? false;
+$cuentaTelefono = $cuentaTelefono ?? '';
+$valorTelefonoPerfil = is_string($datosPerfil['telefono'] ?? null) ? $datosPerfil['telefono'] : $cuentaTelefono;
+require_once __DIR__ . '/../../servicios/ReglasPrivacidad.php';
 $valorNombrePerfil = is_string($datosPerfil['nombre'] ?? null) ? $datosPerfil['nombre'] : $cuentaNombre;
 $valorApellidoPerfil = is_string($datosPerfil['apellido'] ?? null) ? $datosPerfil['apellido'] : $cuentaApellido;
 require_once __DIR__ . '/../../servicios/ImagenPerfil.php';
@@ -38,6 +41,12 @@ $maximoAvatar = ImagenPerfil::tamanoMaximoPorImagen();
       <label for="<?= $idFormularioPerfil ?>-apellido">Apellido (opcional)</label>
       <input type="text" id="<?= $idFormularioPerfil ?>-apellido" name="apellido" value="<?= escapar($valorApellidoPerfil) ?>" maxlength="100" autocomplete="family-name">
     </div>
+  </div>
+  <div class="campo">
+    <label for="<?= $idFormularioPerfil ?>-telefono">Teléfono (opcional)</label>
+    <div class="aviso-datos" id="<?= $idFormularioPerfil ?>-telefono-ayuda"><p><strong>Un contacto para quienes te acompañan.</strong> Tu teléfono solo podrán verlo vos y quienes tengan una donación de dinero confirmada en una campaña tuya. No se muestra en el detalle público ni a donantes con pagos pendientes o rechazados.</p><details><summary>Más información sobre este contacto</summary><p>El donante lo encontrará en el resultado de su aporte confirmado. Podés cambiarlo o quitarlo desde tu perfil. <a href="<?= escapar($rutas['privacidad']) ?>" target="_blank" rel="noopener">Leer sobre privacidad</a>.</p></details></div>
+    <input id="<?= $idFormularioPerfil ?>-telefono" type="tel" name="telefono" maxlength="30" autocomplete="tel" value="<?= escapar($valorTelefonoPerfil) ?>" aria-describedby="<?= $idFormularioPerfil ?>-telefono-ayuda">
+    <label class="aceptacion-datos"><input type="checkbox" name="acepta_telefono" value="<?= escapar(ReglasPrivacidad::VERSION) ?>"> <span>Si agrego o cambio mi teléfono, autorizo que se comparta con quienes tengan un aporte monetario confirmado en mis campañas.</span></label>
   </div>
   <div class="cuenta-acciones">
     <?php if ($formularioOculto): ?><button type="button" class="boton boton-secundario boton-chico" data-perfil-cancelar>Cancelar</button><?php endif; ?>

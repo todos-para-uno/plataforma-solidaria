@@ -24,6 +24,8 @@
             <ul>
                 <li><a href="<?= escapar($rutas['preguntas']) ?>">Preguntas frecuentes</a></li>
                 <li><a href="<?= escapar($rutas['contacto']) ?>">Contacto</a></li>
+                <li><a href="<?= escapar($rutas['privacidad']) ?>">Privacidad</a></li>
+                <li><a href="<?= escapar($rutas['terminos']) ?>">Reglas de publicación</a></li>
             </ul>
         </nav>
     </div>
@@ -35,9 +37,9 @@
 <?php
 if ($usuarioActual !== null) {
     // Aislar las variables del parcial de los formularios y datos de la página.
-    (static function ($usuario, string $rutaCuentaMp, ?array $confianzaCuenta, string $rutaPerfil, array $rutas, string $csrfToken): void {
+    (static function ($usuario, string $rutaCuentaMp, ?array $confianzaCuenta, string $rutaPerfil, array $rutas, string $csrfToken, string $estadoCuentaMp): void {
         require __DIR__ . '/modal_cuenta.php';
-    })($cuentaParaModal, $rutas['mercadopago'] ?? '', $confianza ?? $_SESSION['nivel_confianza'] ?? null, $rutas['perfil'], $rutas, $csrfToken ?? '');
+    })($cuentaParaModal, $rutas['mercadopago'] ?? '', $confianza ?? $_SESSION['nivel_confianza'] ?? null, $rutas['perfil'], $rutas, $csrfToken ?? '', $_SESSION['mercadopago_estado'] ?? 'sin_vincular');
 }
 ?>
 </body>

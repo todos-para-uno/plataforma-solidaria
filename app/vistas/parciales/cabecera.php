@@ -23,6 +23,8 @@
  *   <?php require __DIR__ . '/parciales/pie.php'; ?>
  */
 require_once __DIR__ . '/ayudantes.php';
+require_once __DIR__ . '/../../../config/demo.php';
+$demoEnPreparacion = demoEnPreparacion();
 
 $rutas = require __DIR__ . '/rutas.php';
 $tituloPagina = $tituloPagina ?? null;
@@ -52,6 +54,8 @@ if ($usuarioActual === null) {
         <link rel="icon" type="image/png" sizes="<?= $tamanoIcono ?>x<?= $tamanoIcono ?>" href="<?= escapar($rutaAssets) ?>/imagenes/favicons/favicon-todosparauno-<?= $tamanoIcono ?>x<?= $tamanoIcono ?>.png">
     <?php endforeach; ?>
     <link rel="stylesheet" href="<?= escapar($rutaAssets) ?>/css/base.css">
+    <link rel="stylesheet" href="<?= escapar($rutaAssets) ?>/css/privacidad.css">
+    <script src="<?= escapar($rutaAssets) ?>/js/privacidad.js" defer></script>
     <?php foreach ($estilosPagina as $hoja): ?>
         <link rel="stylesheet" href="<?= escapar($rutaAssets) ?>/css/<?= escapar($hoja) ?>">
     <?php endforeach; ?>
@@ -63,6 +67,11 @@ if ($usuarioActual === null) {
 </head>
 <body>
 <a class="saltar-contenido" href="#contenido">Ir al contenido</a>
+<?php if ($demoEnPreparacion): ?>
+<aside class="aviso-demo" aria-label="Estado del sitio">
+    <div class="contenedor"><strong>Demo en preparación</strong> · Usá únicamente datos ficticios. No realices pagos ni vincules cuentas reales de Mercado Pago.</div>
+</aside>
+<?php endif; ?>
 
 <header class="cabecera">
     <div class="contenedor cabecera-interior">
@@ -94,6 +103,7 @@ if ($usuarioActual === null) {
                                 <li><a href="<?= escapar($rutas['perfil']) ?>" data-abrir-cuenta aria-haspopup="dialog" aria-controls="modal-cuenta"<?= marcarActual('perfil', $paginaActual) ?>>Mi cuenta</a></li>
                                 <li><a href="<?= escapar($rutas['mis_campanas']) ?>"<?= marcarActual('mis_campanas', $paginaActual) ?>>Mis campañas</a></li>
                                 <li><a href="<?= escapar($rutas['mis_donaciones']) ?>"<?= marcarActual('mis_donaciones', $paginaActual) ?>>Mis donaciones</a></li>
+                                <li><a href="<?= escapar($rutas['mercadopago']) ?>"<?= marcarActual('mercadopago', $paginaActual) ?>>Mercado Pago</a></li>
                                 <?php if (!empty($usuarioActual['admin'])): ?>
                                     <li><a href="<?= escapar($rutas['administracion']) ?>"<?= marcarActual('administracion', $paginaActual) ?>>Administración</a></li>
                                 <?php endif; ?>

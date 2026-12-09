@@ -88,6 +88,17 @@ function perfilImagenControllerTest(PDO $pdo): void
         $_POST['apellido'] = ['valor'];
         [$codigo] = $ejecutar('actualizar', $reemplazo);
         TestUtils::comprobar($codigo === 422, 'Rechaza estructuras manipuladas en los campos personales');
+        $_FILES=[]; $_SERVER['REQUEST_METHOD']='POST';
+        $actual=$usuarios->findById($owner);
+        $_POST=['csrf_token'=>Csrf::generar(),'nombre'=>$actual->getNombre(),'apellido'=>$actual->getApellido() ?? '', 'telefono'=>'+54 11 5555-4321'];
+        [$codigo]=$ejecutar('actualizar',$actual);
+        TestUtils::comprobar($codigo===422&&$usuarios->findById($owner)->getTelefono()===$actual->getTelefono(),'Agregar teléfono exige aceptar su visibilidad antes de guardarlo.');
+        $_POST['acepta_telefono']=ReglasPrivacidad::VERSION;
+        [$codigo]=$ejecutar('actualizar',$actual);
+        TestUtils::comprobar($codigo===303&&$usuarios->findById($owner)->getTelefono()==='+54 11 5555-4321','El titular puede guardar su teléfono con aceptación explícita.');
+        $_POST['telefono']=''; unset($_POST['acepta_telefono']);
+        [$codigo]=$ejecutar('actualizar',$usuarios->findById($owner));
+        TestUtils::comprobar($codigo===303&&$usuarios->findById($owner)->getTelefono()===null,'Quitar el teléfono no requiere aceptar que se comparta.');
     } finally {
         $pdo->rollBack();
         [$_SESSION, $_POST, $_GET, $_FILES, $_SERVER, $codigo] = $original; http_response_code($codigo ?: 200);

@@ -134,7 +134,7 @@ final class UsuariosRepository extends CrudRepository
         if (!in_array($limite, [10, 15, 25, 50], true) || $offset < 0) {
             throw new InvalidArgumentException('Paginación inválida.');
         }
-        $sql = "SELECT u.id, u.nombre, u.mail, u.telefono, u.admin,
+        $sql = "SELECT u.id, u.nombre, u.mail, u.admin,
                        CASE WHEN u.tipo_documento IN ('DNI', 'Pasaporte')
                            AND NULLIF(TRIM(u.documento), '') IS NOT NULL
                            THEN 1 ELSE 0 END AS documento_cargado,

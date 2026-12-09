@@ -179,7 +179,6 @@
         booleanDetail(dl,'Documento cargado',Boolean(Number(user.documento_cargado)));
         booleanDetail(dl,'Administrador',Boolean(Number(user.admin)));
         validationDetail(dl,user);
-        detail(dl,'Teléfono',user.telefono || 'No informado');
         detail(dl,'Baneo',Number(user.baneado) ? 'Vigente' : 'Sin baneo vigente');
         detail(dl,'Bloqueo',Number(user.bloqueado) ? 'Bloqueada' : 'Sin bloqueo vigente');
         box.append(dl);

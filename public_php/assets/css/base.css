@@ -131,6 +131,8 @@ img { display: block; max-width: 100%; height: auto; }
 /* 3. Cabecera y menú
    ------------------------------------------------------------------------ */
 .cabecera { border-top: 4px solid var(--verde); border-bottom: 1px solid var(--linea); background: var(--hueso); }
+.aviso-demo { background: var(--sol); color: var(--grafito); padding: var(--e-3) 0; text-align: center; line-height: 1.5; }
+.boton:disabled { opacity: .65; cursor: not-allowed; }
  
 .cabecera-interior {
     display: flex;

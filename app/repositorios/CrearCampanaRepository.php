@@ -40,7 +40,9 @@ final class CrearCampanaRepository
         $filas = []; $ubicacion = null;
         if ($dinero) {
             $monto = $this->cantidad($entrada['objetivo'] ?? null);
-            $cbu = $this->texto($entrada, 'cbu', 22);
+            $cbu = $entrada['cbu'] ?? null;
+            if ($cbu !== null && !is_string($cbu)) throw new InvalidArgumentException('El CBU o CVU no es válido.');
+            $cbu = is_string($cbu) && trim($cbu) !== '' ? trim($cbu) : null;
             // Reutilizar las reglas del modelo antes de escribir datos.
             new Camp($actor, $nombre, true, $categoria, $descripcion, $cbu);
         } else {

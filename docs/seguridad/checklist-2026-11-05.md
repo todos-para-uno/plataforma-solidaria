@@ -1,5 +1,10 @@
 # Revisión de seguridad de todospara.uno
 
+Actualización: el [resumen público del 09/12/2026](revision-publica-2026-12-09.md) registra
+la revisión de secretos y la continuación de los controles del VPS. Este documento
+conserva los resultados históricos de noviembre; sus pendientes no describen
+por sí solos el estado actual.
+
 Fecha: 2026-11-05 UTC (2026-11-04 en Argentina). Rama revisada: `main`, commit `fea9031`.
 
 Se contrastaron los 50 ítems de la checklist con el código, pruebas existentes, un servidor PHP local temporal con raíz `public_php/`, DNS público y avisos públicos de dependencias. No se modificaron código de aplicación, credenciales, DNS ni configuraciones del proveedor. No se enviaron correos ni se escanearon puertos externos. Los datos de las pruebas de base se revirtieron.
